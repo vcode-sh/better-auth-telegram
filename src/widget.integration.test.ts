@@ -68,8 +68,7 @@ describe("Login Widget sign-in", () => {
     expect(db.account[0]!.telegramUsername).toBe("ann_new");
   });
 
-  // SQL stores the missing username as null, while the payload has none.
-  it("rewrites nothing when a user without a username returns", async () => {
+  it("rewrites nothing when an unchanged user returns", async () => {
     const update = vi.fn();
     const { client } = await createSqliteAuth(
       {},
@@ -80,12 +79,19 @@ describe("Login Widget sign-in", () => {
         },
       }
     );
-    const payload = await signWidgetData({ id: 42 });
-    await client.post("/telegram/signin", payload);
+    const payloads = [
+      await signWidgetData({ id: 42, username: "ann" }),
+      // SQL stores the missing username as null, while the payload has none.
+      await signWidgetData({ id: 43 }),
+    ];
 
-    const again = await client.post("/telegram/signin", payload);
+    const statuses: number[] = [];
+    for (const payload of [...payloads, ...payloads]) {
+      // biome-ignore lint/performance/noAwaitInLoops: the users must exist before they return
+      statuses.push((await client.post("/telegram/signin", payload)).status);
+    }
 
-    expect(again.status).toBe(200);
+    expect(statuses).toEqual([200, 200, 200, 200]);
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -215,8 +221,8 @@ describe("linking and unlinking Telegram", () => {
         }
       );
       const other = createClient(auth);
-      await signInWithTelegramOIDC(client, oidc);
       await signUp(other);
+      await signInWithTelegramOIDC(client, oidc);
       const linkAs = async (who: typeof client) => {
         const { status, json } = await who.post(
           "/telegram/link",
@@ -240,8 +246,8 @@ describe("linking and unlinking Telegram", () => {
         "TELEGRAM_ALREADY_LINKED_SELF",
       ]);
       expect(rows("account").map((account) => account.providerId)).toEqual([
-        "telegram-oidc",
         "credential",
+        "telegram-oidc",
         "telegram",
       ]);
     } finally {
