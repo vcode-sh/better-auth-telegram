@@ -15,9 +15,9 @@ import {
 import { baseOptions } from "./auth";
 
 /** Generate one client per suite; isolate its files and database from concurrent runs. */
-export function prismaLane(url: string | undefined): AdapterLane {
+export function prismaLane(url: string): AdapterLane {
   const prepare = async () => {
-    const database = await postgresDatabase(url!);
+    const database = await postgresDatabase(url);
     try {
       const plain = baseOptions({ miniApp: { enabled: true } }, {});
       const directory = mkdtempSync(join(generatedDirectory(), "prisma-"));
@@ -57,9 +57,8 @@ export function prismaLane(url: string | undefined): AdapterLane {
   });
   return {
     name: "Prisma (PostgreSQL)",
-    url,
-    concurrentServers: false,
-    generatedIds: false,
+    ids: ["default"],
+    transactions: false,
     async create(pluginOptions = {}, authOptions = {}) {
       ready ??= prepare();
       const { PrismaClient, database } = await ready;

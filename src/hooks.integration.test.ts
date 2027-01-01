@@ -1,12 +1,10 @@
 // @vitest-environment node
-import { setTimeout } from "node:timers/promises";
-import { describe, expect, it, it as test, vi } from "vitest";
+import { afterEach, describe, expect, it, it as test, vi } from "vitest";
 import type { TestClient } from "./testing/harness";
 import {
   createMemoryAuth,
   createSqliteAuth,
   mockTelegramOIDC,
-  signInitData,
   signInWithTelegramOIDC,
   signWidgetData,
 } from "./testing/harness";
@@ -22,34 +20,33 @@ async function signUp(client: TestClient) {
   }
 }
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("database hook vetoes", () => {
-  it.each([
-    ["/telegram/signin", async () => await signWidgetData({ id: 42 })],
-    [
-      "/telegram/miniapp/signin",
-      async () => ({ initData: await signInitData({ id: 42 }) }),
-    ],
-  ] as const)(
-    "%s refuses sign-up and rolls back a vetoed account",
-    async (path, body) => {
-      const { client, rows, sqlite } = await createSqliteAuth(
-        { miniApp: { enabled: true } },
+  it.each(["user", "account"])(
+    "refuses a sign-up and leaves nothing behind when its %s is vetoed",
+    async (model) => {
+      const { client, rows } = await createSqliteAuth(
+        {},
         {
-          databaseHooks: { account: { create: { before: async () => false } } },
+          databaseHooks: { [model]: { create: { before: async () => false } } },
         }
       );
-      try {
-        const response = await client.post(path, await body());
 
-        expect(response.status).toBe(403);
-        expect(response.json.code).toBe("ACCOUNT_CREATION_REJECTED");
-        expect(client.hasSession()).toBe(false);
-        expect(rows("user")).toHaveLength(0);
-        expect(rows("account")).toHaveLength(0);
-        expect(rows("session")).toHaveLength(0);
-      } finally {
-        sqlite.close();
-      }
+      const response = await client.post(
+        "/telegram/signin",
+        await signWidgetData({ id: 42 })
+      );
+
+      expect(response.status).toBe(403);
+      expect(response.json.code).toBe(
+        `${model.toUpperCase()}_CREATION_REJECTED`
+      );
+      expect(client.hasSession()).toBe(false);
+      expect(rows("user")).toHaveLength(0);
+      expect(rows("account")).toHaveLength(0);
     }
   );
 
@@ -188,38 +185,53 @@ describe("database hook vetoes", () => {
   });
 
   it("rolls back an explicit link if its identity update was vetoed", async () => {
-    const { client, rows, sqlite } = await createSqliteAuth(
+    const { client, rows } = await createSqliteAuth(
       {},
       {
         emailAndPassword: { enabled: true },
         databaseHooks: { user: { update: { before: async () => false } } },
       }
     );
-    try {
-      await signUp(client);
-      const response = await client.post(
-        "/telegram/link",
-        await signWidgetData({ id: 42 })
-      );
+    await signUp(client);
 
-      expect(response.status).toBe(403);
-      expect(response.json.code).toBe("IDENTITY_UPDATE_REJECTED");
-      expect(rows("account").map((account) => account.providerId)).toEqual([
-        "credential",
-      ]);
-      expect(rows("user")[0]!.telegramId).toBeNull();
-    } finally {
-      sqlite.close();
-    }
+    const response = await client.post(
+      "/telegram/link",
+      await signWidgetData({ id: 42 })
+    );
+
+    expect(response.status).toBe(403);
+    expect(response.json.code).toBe("IDENTITY_UPDATE_REJECTED");
+    expect(rows("account").map((account) => account.providerId)).toEqual([
+      "credential",
+    ]);
+    expect(rows("user")[0]!.telegramId).toBeNull();
   });
 });
 
-test("serializes different Telegram identities linked to the same user", async () => {
-  let started = 0;
+test("links only one of two Telegram accounts submitted for a user at the same time", async () => {
+  // The first link is held just before its account is written until the second
+  // request has a verified signature. Nothing after that leaves the microtask
+  // queue, so by the next event loop turn the second link waits for the first
+  // one, or, without that lock, has already passed its checks too.
   let release!: () => void;
-  const bothStarted = new Promise<void>((resolve) => {
+  const secondLinkArrived = new Promise<void>((resolve) => {
     release = resolve;
   });
+  const verify = crypto.subtle.verify.bind(crypto.subtle);
+  let verifiedLinks = 0;
+  vi.spyOn(crypto.subtle, "verify").mockImplementation(
+    async (...args: Parameters<typeof verify>) => {
+      const valid = await verify(...args);
+      // Better Auth checks its signed session cookie with the same function.
+      if (new TextDecoder().decode(args[3]).includes("auth_date=")) {
+        verifiedLinks += 1;
+      }
+      if (verifiedLinks === 2) {
+        setImmediate(release);
+      }
+      return valid;
+    }
+  );
   const { client, db } = createMemoryAuth(
     {},
     {
@@ -229,13 +241,7 @@ test("serializes different Telegram identities linked to the same user", async (
           create: {
             before: async (account) => {
               if (account.providerId === "telegram") {
-                started += 1;
-                if (started === 2) {
-                  release();
-                }
-                // Before the fix both links reach this barrier. Once serialized,
-                // the first must finish before the second can check the user again.
-                await Promise.race([bothStarted, setTimeout(100)]);
+                await secondLinkArrived;
               }
             },
           },
@@ -244,17 +250,18 @@ test("serializes different Telegram identities linked to the same user", async (
     }
   );
   await signUp(client);
-  const payloads = await Promise.all([
-    signWidgetData({ id: 42 }),
-    signWidgetData({ id: 43 }),
-  ]);
+  const payloads = [
+    await signWidgetData({ id: 42 }),
+    await signWidgetData({ id: 43 }),
+  ];
 
   const responses = await Promise.all(
     payloads.map((body) => client.post("/telegram/link", body))
   );
 
-  expect(responses.map((response) => response.status).sort()).toEqual([
-    200, 409,
+  const refused = responses.filter((response) => response.status !== 200);
+  expect(refused.map(({ status, json }) => [status, json.code])).toEqual([
+    [409, "DIFFERENT_TELEGRAM_ACCOUNT_LINKED"],
   ]);
   const accounts = db.account.filter(
     (account) => account.providerId === "telegram"

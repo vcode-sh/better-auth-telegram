@@ -19,16 +19,18 @@ export interface AdapterAuth {
 }
 
 export interface AdapterLane {
-  /** Requires unique user.email and transactions spanning user/account creation. */
-  concurrentServers: boolean;
   create: (
     pluginOptions?: Partial<TelegramPluginOptions>,
     authOptions?: Partial<AuthOptions>
   ) => Promise<AdapterAuth>;
-  /** Whether this adapter supports the serial/UUID fixtures. */
-  generatedIds: boolean;
+  /** The id types worth testing: each one is stored or compared differently. */
+  ids: readonly ("default" | "serial" | "uuid")[];
   name: string;
-  url: string | undefined;
+  /**
+   * Whether the adapter runs transactions by default. Without them a refused
+   * write is not rolled back, and two servers can both create a user.
+   */
+  transactions: boolean;
 }
 
 let databaseCounter = 0;
