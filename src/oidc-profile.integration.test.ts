@@ -1,12 +1,12 @@
 // @vitest-environment node
 /**
- * Telegram OIDC against a real Better Auth instance and a fake
- * oauth.telegram.org (see src/testing/harness.ts).
+ * How Telegram's verified claims become user fields: names, the app's
+ * mapOIDCProfileToUser, and oidc.updateUserInfoOnSignIn.
  */
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TelegramOIDCMock } from "./testing/harness";
+import type { AuthOptions, TelegramOIDCMock } from "./testing/harness";
 import {
   baseOptions,
   createClient,
@@ -15,7 +15,7 @@ import {
   signInWithTelegramOIDC,
   telegramClaims,
 } from "./testing/harness";
-import type { TelegramOIDCClaims } from "./types";
+import type { TelegramOIDCOptions } from "./types";
 
 let telegramMock: TelegramOIDCMock;
 
@@ -27,30 +27,163 @@ afterEach(() => {
   telegramMock.restore();
 });
 
-const oidc = () => ({
-  oidc: { enabled: true, clientSecret: telegramMock.clientSecret },
+const withOIDC = (extra: TelegramOIDCOptions = {}) => ({
+  loginWidget: false,
+  oidc: { enabled: true, clientSecret: telegramMock.clientSecret, ...extra },
+});
+
+describe("the name of a user whose token has no name claim", () => {
+  it.each([
+    [
+      "the given and family name",
+      { given_name: "Ann", family_name: "Example", preferred_username: "ann" },
+      "Ann Example",
+    ],
+    ["the username", { preferred_username: "ann" }, "ann"],
+    // All that bots signing with EdDSA get from Telegram.
+    ["empty when only sub is known", {}, ""],
+  ])("is %s", async (_case, claims, name) => {
+    const { client } = createMemoryAuth(withOIDC());
+
+    await signInWithTelegramOIDC(client, telegramMock, { sub: "1", ...claims });
+    const session = await client.get("/get-session");
+
+    expect(session.json.user.name).toBe(name);
+  });
+});
+
+describe("mapOIDCProfileToUser", () => {
+  it("gets the id and audience as strings, however Telegram encoded them", async () => {
+    const { client, db } = createMemoryAuth(
+      withOIDC({
+        mapOIDCProfileToUser: (claims) => ({
+          name: `${claims.id?.trim()} via ${claims.aud.trim()}`,
+        }),
+      })
+    );
+
+    await signInWithTelegramOIDC(
+      client,
+      telegramMock,
+      telegramClaims({ id: 8_306_595_751, aud: ["123456789"] })
+    );
+
+    expect(db.user[0]!.name).toBe("8306595751 via 123456789");
+  });
+
+  // The setup from #53: an async lookup, no database, the JWT cookie is the
+  // session. The mapper's Promise was once spread as if it were the profile.
+  it("may be async, and its fields reach a stateless JWT session", async () => {
+    const client = createClient(
+      betterAuth(
+        baseOptions(
+          withOIDC({
+            mapOIDCProfileToUser: async (claims) => {
+              await Promise.resolve();
+              return { user_id: 42, telegram_id: claims.id, name: "App Ann" };
+            },
+          }),
+          {
+            user: {
+              additionalFields: {
+                user_id: { type: "number", required: true },
+                telegram_id: { type: "string", required: false },
+              },
+            },
+            session: {
+              cookieCache: {
+                enabled: true,
+                maxAge: 300,
+                strategy: "jwt",
+                refreshCache: true,
+              },
+            },
+          }
+        )
+      )
+    );
+
+    await signInWithTelegramOIDC(client, telegramMock);
+    const session = await client.get("/get-session");
+
+    expect(session.json.user).toMatchObject({
+      user_id: 42,
+      telegram_id: "8306595751",
+      name: "App Ann",
+    });
+  });
+
+  it("refuses the sign-in by throwing", async () => {
+    const { client, db } = createMemoryAuth(
+      withOIDC({
+        mapOIDCProfileToUser: async () => {
+          await Promise.resolve();
+          throw new APIError("FORBIDDEN", { message: "USER_NOT_REGISTERED" });
+        },
+      })
+    );
+
+    const { callback } = await signInWithTelegramOIDC(client, telegramMock);
+
+    expect(callback.status).toBe(403);
+    expect(callback.json.message).toBe("USER_NOT_REGISTERED");
+    expect(client.hasSession()).toBe(false);
+    expect(db.user).toHaveLength(0);
+  });
+
+  // Telegram verifies no email, and Better Auth links implicitly on
+  // emailVerified: the Telegram user would take over the existing account.
+  it("cannot vouch for an email and take over the account that has it", async () => {
+    const { auth, client, db } = createMemoryAuth(
+      withOIDC({
+        mapOIDCProfileToUser: () => ({
+          email: "ann@example.com",
+          emailVerified: true,
+        }),
+      }),
+      { emailAndPassword: { enabled: true } }
+    );
+    await client.post("/sign-up/email", {
+      email: "ann@example.com",
+      password: "correct-horse-battery",
+      name: "Ann",
+    });
+    db.user[0]!.emailVerified = true;
+    const attacker = createClient(auth);
+
+    const { location } = await signInWithTelegramOIDC(attacker, telegramMock);
+
+    expect(location).toContain("error=account_not_linked");
+    expect(attacker.hasSession()).toBe(false);
+    expect(db.user).toHaveLength(1);
+    expect(db.account.map((account) => account.providerId)).toEqual([
+      "credential",
+    ]);
+  });
 });
 
 describe("oidc.updateUserInfoOnSignIn", () => {
-  const nicknameUser = {
-    user: {
-      additionalFields: { nickname: { type: "string", required: false } },
-    },
-    session: { cookieCache: { enabled: true, maxAge: 300 } },
-  } as const;
-  const withMapper = (extra: Record<string, unknown> = {}) => ({
-    loginWidget: false,
-    oidc: {
-      ...oidc().oidc,
-      mapOIDCProfileToUser: (claims: { preferred_username?: string }) => ({
-        nickname: claims.preferred_username,
-      }),
-      ...extra,
-    },
-  });
+  const nickname = { type: "string", required: false } as const;
+  const cookieCache = { enabled: true, maxAge: 300 };
 
-  async function signInTwice(extra: Record<string, unknown>) {
-    const { client, db } = createMemoryAuth(withMapper(extra), nicknameUser);
+  /** Signs Ann up, renames her in Telegram, and signs her in again. */
+  async function signInRenamed(
+    oidcOptions: TelegramOIDCOptions,
+    authOptions: Partial<AuthOptions> = {}
+  ) {
+    const { client, db } = createMemoryAuth(
+      withOIDC({
+        mapOIDCProfileToUser: (claims) => ({
+          nickname: claims.preferred_username,
+        }),
+        ...oidcOptions,
+      }),
+      {
+        user: { additionalFields: { nickname } },
+        session: { cookieCache },
+        ...authOptions,
+      }
+    );
     await signInWithTelegramOIDC(client, telegramMock);
     db.user[0]!.email = "ann@example.com";
     db.user[0]!.emailVerified = true;
@@ -61,119 +194,114 @@ describe("oidc.updateUserInfoOnSignIn", () => {
       telegramClaims({ name: "Ann Renamed", preferred_username: "ann_new" })
     );
     const session = await client.get("/get-session");
-    return { db, location, session };
+    return { location, sessionUser: session.json?.user, user: db.user[0]! };
   }
 
   it("is off by default: returning users keep the values they signed up with", async () => {
-    const { db } = await signInTwice({});
+    const { user } = await signInRenamed({});
 
-    expect(db.user[0]).toMatchObject({ name: "Ann Example", nickname: "ann" });
+    expect(user).toMatchObject({ name: "Ann Example", nickname: "ann" });
   });
 
   it("writes the mapped profile onto returning users and their session", async () => {
-    const { db, location, session } = await signInTwice({
+    const { user, sessionUser } = await signInRenamed({
       updateUserInfoOnSignIn: true,
     });
 
-    expect(location).toBe("/dashboard");
-    expect(db.user[0]).toMatchObject({
-      name: "Ann Renamed",
-      nickname: "ann_new",
+    const renamed = { name: "Ann Renamed", nickname: "ann_new" };
+    expect(user).toMatchObject(renamed);
+    expect(sessionUser).toMatchObject(renamed);
+  });
+
+  // An app may let Telegram users add a real email. Better Auth's own
+  // overrideUserInfoOnSignIn, which 3.0 betas accepted here, would put the
+  // placeholder back.
+  it("never changes the email or its verification", async () => {
+    const { user } = await signInRenamed({
+      updateUserInfoOnSignIn: true,
+      mapOIDCProfileToUser: () => ({ email: "mapped@example.com" }),
+      ...{ overrideUserInfoOnSignIn: true },
     });
-    expect(session.json.user).toMatchObject({
+
+    expect(user).toMatchObject({
       name: "Ann Renamed",
-      nickname: "ann_new",
+      email: "ann@example.com",
+      emailVerified: true,
     });
   });
 
-  it("signs in with the stored profile when a hook refuses the update", async () => {
-    const { client, db } = createMemoryAuth(
-      withMapper({ updateUserInfoOnSignIn: true }),
+  const refuseLongNicknames = {
+    "~standard": {
+      version: 1 as const,
+      vendor: "test",
+      validate: (value: unknown) =>
+        String(value).length > 4
+          ? { issues: [{ message: "too long" }] }
+          : { value },
+    },
+  };
+  it.each<[string, Partial<AuthOptions>]>([
+    [
+      "a database hook",
+      { databaseHooks: { user: { update: { before: async () => false } } } },
+    ],
+    [
+      "a field validator",
       {
-        ...nicknameUser,
-        databaseHooks: { user: { update: { before: async () => false } } },
-      }
-    );
-    await signInWithTelegramOIDC(client, telegramMock);
-    client.clearCookies();
-
-    const { location } = await signInWithTelegramOIDC(
-      client,
-      telegramMock,
-      telegramClaims({ name: "Ann Renamed" })
-    );
-
-    const session = await client.get("/get-session");
-    expect(location).toBe("/dashboard");
-    expect(db.user[0]!.name).toBe("Ann Example");
-    expect(session.json.user).toMatchObject({
-      id: db.user[0]!.id,
-      name: "Ann Example",
-      nickname: "ann",
-    });
-  });
-
-  it("signs in with the stored profile when a field validator refuses it", async () => {
-    const shortText = {
-      "~standard": {
-        version: 1 as const,
-        vendor: "test",
-        validate: (value: unknown) =>
-          String(value).length > 4
-            ? { issues: [{ message: "too long" }] }
-            : { value },
-      },
-    };
-    const { client, db } = createMemoryAuth(
-      withMapper({ updateUserInfoOnSignIn: true }),
-      {
-        ...nicknameUser,
         user: {
           additionalFields: {
             nickname: {
-              type: "string",
-              required: false,
-              validator: { input: shortText },
+              ...nickname,
+              validator: { input: refuseLongNicknames },
             },
           },
         },
+      },
+    ],
+  ])(
+    "signs in with the stored profile when %s refuses the update",
+    async (_refusedBy, authOptions) => {
+      const { location, user, sessionUser } = await signInRenamed(
+        { updateUserInfoOnSignIn: true },
+        authOptions
+      );
+
+      const stored = { name: "Ann Example", nickname: "ann" };
+      expect(location).toBe("/dashboard");
+      expect(user).toMatchObject(stored);
+      expect(sessionUser).toMatchObject(stored);
+    }
+  );
+
+  // Better Auth writes its own profile updates only after validateUserInfo
+  // allowed the sign-in (link-account.mjs).
+  it("leaves a user the app refuses to sign in untouched", async () => {
+    const { location, user } = await signInRenamed(
+      { updateUserInfoOnSignIn: true },
+      {
+        user: {
+          additionalFields: { nickname },
+          validateUserInfo: ({ source }) =>
+            source.action === "sign-in" ? { error: "banned" } : undefined,
+        },
       }
     );
-    await signInWithTelegramOIDC(client, telegramMock);
-    client.clearCookies();
 
-    const { location } = await signInWithTelegramOIDC(
-      client,
-      telegramMock,
-      telegramClaims({ name: "Ann Renamed", preferred_username: "ann_new" })
-    );
-
-    const session = await client.get("/get-session");
-    expect(location).toBe("/dashboard");
-    expect(db.user[0]).toMatchObject({ name: "Ann Example", nickname: "ann" });
-    expect(session.json.user).toMatchObject({
-      id: db.user[0]!.id,
-      name: "Ann Example",
-      nickname: "ann",
-    });
+    expect(location).toContain("error=banned");
+    expect(user).toMatchObject({ name: "Ann Example", nickname: "ann" });
   });
 
-  it("updates changed structured profile values but skips equivalent values", async () => {
+  it("writes changed dates and objects, and skips equal ones", async () => {
     const before = vi.fn();
-    let joinedAt = "2026-01-01T00:00:00.000Z";
-    let theme = "dark";
-    const { client, db } = createMemoryAuth(
-      {
-        loginWidget: false,
-        oidc: {
-          ...oidc().oidc,
-          updateUserInfoOnSignIn: true,
-          mapOIDCProfileToUser: () => ({
-            joinedAt: new Date(joinedAt),
-            settings: { theme },
-          }),
-        },
-      },
+    let profile = { joinedAt: "2026-01-01T00:00:00.000Z", theme: "dark" };
+    const { client } = createMemoryAuth(
+      withOIDC({
+        updateUserInfoOnSignIn: true,
+        mapOIDCProfileToUser: () => ({
+          joinedAt: new Date(profile.joinedAt),
+          settings: { theme: profile.theme },
+        }),
+      }),
       {
         user: {
           additionalFields: {
@@ -185,182 +313,16 @@ describe("oidc.updateUserInfoOnSignIn", () => {
       }
     );
     await signInWithTelegramOIDC(client, telegramMock);
-    const userId = db.user[0]!.id;
-    client.clearCookies();
 
-    const unchanged = await signInWithTelegramOIDC(client, telegramMock);
-    const unchangedSession = await client.get("/get-session");
-
-    expect(unchanged.location).toBe("/dashboard");
-    expect(unchangedSession.json.user).toMatchObject({
-      id: userId,
-      joinedAt: "2026-01-01T00:00:00.000Z",
-      settings: { theme: "dark" },
-    });
+    await signInWithTelegramOIDC(client, telegramMock);
     expect(before).not.toHaveBeenCalled();
 
-    joinedAt = "2026-02-01T00:00:00.000Z";
-    theme = "light";
-    client.clearCookies();
-    const changed = await signInWithTelegramOIDC(client, telegramMock);
-    const changedSession = await client.get("/get-session");
-
-    expect(changed.location).toBe("/dashboard");
-    expect(changedSession.json.user).toMatchObject({
-      id: userId,
+    profile = { joinedAt: "2026-02-01T00:00:00.000Z", theme: "light" };
+    await signInWithTelegramOIDC(client, telegramMock);
+    const session = await client.get("/get-session");
+    expect(session.json.user).toMatchObject({
       joinedAt: "2026-02-01T00:00:00.000Z",
       settings: { theme: "light" },
     });
-  });
-
-  // Better Auth writes its own profile updates only after validateUserInfo
-  // allowed the sign-in (link-account.mjs).
-  it("leaves a user the app refuses to sign in untouched", async () => {
-    const { client, db } = createMemoryAuth(
-      withMapper({ updateUserInfoOnSignIn: true }),
-      {
-        ...nicknameUser,
-        user: {
-          ...nicknameUser.user,
-          validateUserInfo: ({ source }: { source: { action: string } }) =>
-            source.action === "sign-in" ? { error: "banned" } : undefined,
-        },
-      }
-    );
-    await signInWithTelegramOIDC(client, telegramMock);
-    client.clearCookies();
-
-    const { location } = await signInWithTelegramOIDC(
-      client,
-      telegramMock,
-      telegramClaims({ name: "Ann Renamed", preferred_username: "ann_new" })
-    );
-
-    expect(location).toContain("error=banned");
-    expect(db.user[0]).toMatchObject({ name: "Ann Example", nickname: "ann" });
-  });
-
-  // Better Auth's overrideUserInfoOnSignIn would put the placeholder back.
-  it("never changes the email or its verification", async () => {
-    const { db } = await signInTwice({
-      updateUserInfoOnSignIn: true,
-      mapOIDCProfileToUser: () => ({ email: "mapped@example.com" }),
-    });
-
-    expect(db.user[0]).toMatchObject({
-      email: "ann@example.com",
-      emailVerified: true,
-    });
-  });
-});
-
-// #53: Better Auth's own providers await mapProfileToUser, so apps write
-// async mappers (a database lookup, say). Catches: the mapper's Promise
-// spread as if it were the profile, which dropped every mapped field and let
-// a rejection escape instead of refusing the sign-in.
-describe("an async mapOIDCProfileToUser", () => {
-  const appUser = {
-    user: {
-      additionalFields: {
-        user_id: { type: "number", required: true },
-        telegram_id: { type: "string", required: false },
-      },
-    },
-  } as const;
-  const asyncMapper = (
-    map: (claims: TelegramOIDCClaims) => Promise<Record<string, unknown>>
-  ) => ({
-    loginWidget: false,
-    oidc: { ...oidc().oidc, mapOIDCProfileToUser: map },
-  });
-  const lookUpAppUser = async (claims: TelegramOIDCClaims) => {
-    await Promise.resolve();
-    return { user_id: 42, telegram_id: claims.id, name: "Ann From The App" };
-  };
-
-  it("creates the user with the mapped fields", async () => {
-    const { client, db } = createMemoryAuth(
-      asyncMapper(lookUpAppUser),
-      appUser
-    );
-
-    const { location } = await signInWithTelegramOIDC(client, telegramMock);
-
-    expect(location).toBe("/dashboard");
-    expect(db.user[0]).toMatchObject({
-      user_id: 42,
-      telegram_id: "8306595751",
-      name: "Ann From The App",
-    });
-  });
-
-  // The setup from #53: no database, the JWT cookie is the session.
-  it("puts the mapped fields into a stateless JWT session", async () => {
-    const auth = betterAuth(
-      baseOptions(asyncMapper(lookUpAppUser), {
-        ...appUser,
-        session: {
-          cookieCache: {
-            enabled: true,
-            maxAge: 300,
-            strategy: "jwt",
-            refreshCache: true,
-          },
-        },
-      })
-    );
-    const client = createClient(auth);
-
-    const { location } = await signInWithTelegramOIDC(client, telegramMock);
-    const session = await client.get("/get-session");
-
-    expect(location).toBe("/dashboard");
-    expect(session.json.user).toMatchObject({
-      user_id: 42,
-      telegram_id: "8306595751",
-      name: "Ann From The App",
-    });
-  });
-
-  it("refuses the sign-in when the mapper throws", async () => {
-    const { client, db } = createMemoryAuth(
-      asyncMapper(async () => {
-        await Promise.resolve();
-        throw new APIError("FORBIDDEN", { message: "USER_NOT_REGISTERED" });
-      }),
-      appUser
-    );
-
-    const { callback } = await signInWithTelegramOIDC(client, telegramMock);
-
-    expect(callback.status).toBe(403);
-    expect(callback.text).toContain("USER_NOT_REGISTERED");
-    expect(client.hasSession()).toBe(false);
-    expect(db.user).toHaveLength(0);
-  });
-
-  it("updates returning users with oidc.updateUserInfoOnSignIn", async () => {
-    let appUserId = 42;
-    const { client, db } = createMemoryAuth(
-      {
-        loginWidget: false,
-        oidc: {
-          ...oidc().oidc,
-          updateUserInfoOnSignIn: true,
-          mapOIDCProfileToUser: async () => {
-            await Promise.resolve();
-            return { user_id: appUserId };
-          },
-        },
-      },
-      appUser
-    );
-    await signInWithTelegramOIDC(client, telegramMock);
-    client.clearCookies();
-    appUserId = 43;
-
-    await signInWithTelegramOIDC(client, telegramMock);
-
-    expect(db.user[0]!.user_id).toBe(43);
   });
 });
