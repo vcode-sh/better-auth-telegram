@@ -4,7 +4,10 @@ import type { Account, User } from "better-auth";
 import { APIError } from "better-auth/api";
 import { ERROR_CODES, PLUGIN_ID, TELEGRAM_OIDC_PROVIDER_ID } from "./constants";
 
-/** A Telegram user proven by a verified Login Widget or Mini App payload. */
+/**
+ * A Telegram user proven by a verified Login Widget or Mini App payload, or
+ * vouched for by the server code that received a bot update.
+ */
 export interface TelegramIdentity {
   /** Telegram user id as a string. */
   telegramId: string;
@@ -13,7 +16,7 @@ export interface TelegramIdentity {
 
 /** Provisioning method reported to `user.validateUserInfo`. */
 export type TelegramProvisioningMethod =
-  "telegram-login-widget" | "telegram-mini-app";
+  "telegram-bot" | "telegram-login-widget" | "telegram-mini-app";
 
 export interface UserData {
   email?: string | null | undefined;
@@ -33,6 +36,12 @@ export type TelegramAccount = Account & {
   telegramId?: string | null;
   telegramUsername?: string | null;
 };
+
+export interface ResolvedTelegramUser {
+  /** False when the user already existed, including one made by a racing request. */
+  created: boolean;
+  user: TelegramUser;
+}
 
 export interface TelegramProvisioningOptions {
   allowCreate: boolean;

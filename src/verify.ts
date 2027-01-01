@@ -1,5 +1,9 @@
 import { DEFAULT_MAX_AUTH_AGE } from "./constants";
-import type { TelegramAuthData, TelegramMiniAppData } from "./types";
+import type {
+  TelegramAuthData,
+  TelegramBotUser,
+  TelegramMiniAppData,
+} from "./types";
 
 const encoder = new TextEncoder();
 
@@ -227,5 +231,22 @@ export function validateMiniAppData(data: any): data is TelegramMiniAppData {
         data.user !== null &&
         isTelegramUserId(data.user.id) &&
         typeof data.user.first_name === "string"))
+  );
+}
+
+/**
+ * Validates a Bot API `User` taken from a bot update. Bots are refused: for a
+ * message sent on behalf of a chat (an anonymous admin, a channel), `from` is
+ * one fake bot user shared by everyone who posts that way.
+ */
+export function validateTelegramBotUser(data: any): data is TelegramBotUser {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    isTelegramUserId(data.id) &&
+    typeof data.first_name === "string" &&
+    (data.last_name === undefined || typeof data.last_name === "string") &&
+    (data.username === undefined || typeof data.username === "string") &&
+    (data.is_bot === undefined || data.is_bot === false)
   );
 }

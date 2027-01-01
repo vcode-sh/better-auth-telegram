@@ -8,6 +8,7 @@ Every option of the plugin, with its default, plus the Better Auth options that 
 - [Plugin options](#plugin-options)
 - [Mini App options](#mini-app-options)
 - [OIDC options](#oidc-options)
+- [Bot user options](#bot-user-options)
 - [Custom user data](#custom-user-data)
 - [Better Auth options that affect Telegram sign-in](#better-auth-options-that-affect-telegram-sign-in)
 - [Startup warnings](#startup-warnings)
@@ -81,13 +82,14 @@ For OIDC, the matching switch is `oidc.disableSignUp: true`. To block automatic 
 |---|---|---|---|
 | `botToken` | `string` | none | The bot token from BotFather. Needed for the Login Widget and the Mini App, which use it to check Telegram's signature. Without it, those endpoints answer 500 `BOT_TOKEN_REQUIRED`. Also provides the default OIDC client ID. Spaces and newlines around it are removed (with a warning). |
 | `botUsername` | `string` | none | The bot's username, without `@` (a leading `@` is removed, with a warning). Needed to show the Login Widget. |
-| `loginWidget` | `boolean` | `true` | Turns on the Login Widget endpoints (`/telegram/signin`, `/telegram/link`, `/telegram/unlink`). Set `false` if you don't use the widget. With `false` and no Mini App, the plugin adds no database columns. |
-| `autoCreateUser` | `boolean` | `true` | Create a new user when someone signs in with the Login Widget or Mini App for the first time. With `false`, unknown Telegram users get 404. Doesn't affect OIDC (use `oidc.disableSignUp`). |
+| `loginWidget` | `boolean` | `true` | Turns on the Login Widget endpoints (`/telegram/signin`, `/telegram/link`, `/telegram/unlink`). Set `false` if you don't use the widget. With `false`, no Mini App and no `botUsers`, the plugin adds no database columns. |
+| `autoCreateUser` | `boolean` | `true` | Create a new user when someone signs in with the Login Widget or Mini App for the first time, or your bot [resolves](./bot-users.md) them. With `false`, unknown Telegram users get 404. Doesn't affect OIDC (use `oidc.disableSignUp`). |
 | `allowUserToLink` | `boolean` | `true` | Let signed-in users link a Telegram account with `/telegram/link`. With `false`, linking answers 403 `LINKING_DISABLED`. |
 | `maxAuthAge` | `number` (seconds) | `86400` (24 hours) | How old Login Widget data and Mini App `initData` may be. Older data is refused (401). Shorter is safer, see [Security](./security.md#replay-within-maxauthage). |
 | `mapTelegramDataToUser` | function | none | Changes the data a new Login Widget user is created with. See [Custom user data](#custom-user-data). |
 | `miniApp` | object | off | [Mini App options](#mini-app-options). |
 | `oidc` | object | off | [OIDC options](#oidc-options). |
+| `botUsers` | object | off | [Bot user options](#bot-user-options). |
 | `testMode` | `boolean` | `false` | A label only: `GET /telegram/config` returns it so your client knows it talks to Telegram's test environment. It changes no checks. |
 
 ## Mini App options
@@ -108,21 +110,28 @@ For OIDC, the matching switch is `oidc.disableSignUp: true`. To block automatic 
 | `oidc.clientSecret` | `string` | none, **required** | The Client Secret from BotFather (bot > Login Widget). **Not the bot token.** Without it, OIDC sign-in answers 500 `OIDC_CLIENT_SECRET_REQUIRED`. |
 | `oidc.scopes` | `string[]` | `[]` | Extra scopes, added to the defaults `openid` and `profile`. |
 | `oidc.disableDefaultScope` | `boolean` | `false` | Don't request `profile` (`openid` is always sent). The ID token then has no Telegram ID, name or username, so `telegramId` is not stored. |
-| `oidc.requestPhone` | `boolean` | `false` | Adds the `phone` scope. The number is stored in `user.telegramPhoneNumber` when that column exists (Login Widget or Mini App enabled). See [OIDC: phone numbers](./oidc.md#phone-numbers). |
+| `oidc.requestPhone` | `boolean` | `false` | Adds the `phone` scope. The number is stored in `user.telegramPhoneNumber` when that column exists (Login Widget, Mini App or `botUsers` enabled). See [OIDC: phone numbers](./oidc.md#phone-numbers). |
 | `oidc.requestBotAccess` | `boolean` | `false` | Adds the `telegram:bot_access` scope: asks the user to let your bot message them. |
 | `oidc.disableSignUp` | `boolean` | `false` | Only existing users can sign in with OIDC; others are redirected with `error=signup_disabled`. |
 | `oidc.disableIdTokenSignIn` | `boolean` | `false` | Refuse ID tokens sent directly to `/sign-in/social` and `/link-social`, leaving only the redirect flow. See [OIDC: ID tokens](./oidc.md#sign-in-with-an-id-token-you-already-have). |
 | `oidc.mapOIDCProfileToUser` | function | none | Changes the data a new OIDC user is created with. See [Custom user data](#custom-user-data). |
 | `oidc.updateUserInfoOnSignIn` | `boolean` | `false` | Also write `name`, `image` and the mapper's fields onto returning users at every OIDC sign-in. Never changes the email or its verification. |
 
+## Bot user options
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `botUsers.enabled` | `boolean` | `false` | Allows the server-only call `auth.api.resolveTelegramUser`, which finds or creates a user from a bot update. Adds the Telegram columns. See [Users from bot updates](./bot-users.md). |
+| `botUsers.mapBotUserToUser` | function | none | Changes the data such a user is created with. See [Custom user data](#custom-user-data). |
+
 ## Custom user data
 
 When a Telegram user signs up, the plugin creates the user with these values:
 
-| Field | Login Widget and Mini App | OIDC |
+| Field | Login Widget, Mini App and bot | OIDC |
 |---|---|---|
 | `name` | first name + last name | `name` claim, else given + family name, else username |
-| `image` | Telegram photo URL | `picture` claim |
+| `image` | Telegram photo URL (none from the bot) | `picture` claim |
 | `email` | `<telegram id>@telegram.placeholder.invalid` | `<sub>@telegram-oidc.placeholder.invalid` |
 | `emailVerified` | `false` | `false` |
 
@@ -165,9 +174,9 @@ Rules, so there are no surprises:
 - **Mappers run on every sign-in attempt.** Keep them safe to call again. Their mapped profile values are stored when a user is created; returning users keep their name, image and email. Verified Telegram identity fields are refreshed separately. For OIDC, `oidc.updateUserInfoOnSignIn: true` writes the name, image and mapped fields onto returning users too (never the email).
 - **Only known fields are kept.** Mapper output is filtered like a Better Auth OAuth profile: fields that aren't in your user schema, or that users may not set (`input: false`), are dropped. That includes the plugin's own `telegramId`, `telegramUsername` and `telegramPhoneNumber`, which the plugin fills itself.
 - **Keep authorization fields server-owned.** Do not enable input for roles, membership, or an internal user ID just to save it through a mapper: the same setting also accepts values from generic user-update requests. Keep those fields at `input: false` and write them through your application's trusted server code. The [server-owned fields guide](./server-owned-fields.md) shows creation-time user fields and fresh per-sign-in session claims without `customSession`. A mapper can still refuse sign-in by throwing an `APIError`. See [Better Auth's guidance](https://better-auth.com/docs/concepts/oauth#server-owned-fields-and-authorization-claims).
-- **The Login Widget and Mini App mappers can't set `id` or `emailVerified`.** An email from a mapper is stored as unverified, because Telegram didn't verify it.
+- **The Login Widget, Mini App and bot mappers can't set `id` or `emailVerified`.** An email from a mapper is stored as unverified, because Telegram didn't verify it.
 - **The OIDC mapper can't set `id` or `emailVerified`** (both are ignored). Telegram verifies no email, and Better Auth links a sign-in to an existing user when the email is marked verified, so a mapper must not be able to vouch for one.
-- **A Login Widget or Mini App mapper email that another user already has** is refused with 422 `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`. OIDC follows Better Auth's OAuth linking rules: by default an email collision gives `account_not_linked`; deliberately trusting a provider for email linking changes that policy. Keep the default placeholder unless you have independently established who owns an email.
+- **A Login Widget, Mini App or bot mapper email that another user already has** is refused with 422 `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`. OIDC follows Better Auth's OAuth linking rules: by default an email collision gives `account_not_linked`; deliberately trusting a provider for email linking changes that policy. Keep the default placeholder unless you have independently established who owns an email.
 
 ## Better Auth options that affect Telegram sign-in
 
@@ -182,7 +191,7 @@ The plugin follows Better Auth's own settings, so these options apply to Telegra
 | `account.accountLinking.trustedProviders`, `allowDifferentEmails` | Needed to link OIDC with `linkSocial`. See [OIDC: linking](./oidc.md#link-telegram-oidc-to-a-signed-in-user). |
 | `session.freshAge` (default 1 day) | `/telegram/unlink` needs a session younger than this (403 `SESSION_NOT_FRESH`). |
 | `databaseHooks` | Run for users, accounts and sessions created by Telegram sign-in. A hook that refuses a new user gives 403 `USER_CREATION_REJECTED`; one that refuses the session gives 401 `FAILED_TO_CREATE_SESSION`. |
-| `user.validateUserInfo` | Called for every Login Widget and Mini App sign-up, sign-in and link, with `source.method` `"telegram-login-widget"` or `"telegram-mini-app"`. Details in [Security](./security.md#your-hooks-run-for-telegram-users). |
+| `user.validateUserInfo` | Called for every Login Widget and Mini App sign-up, sign-in and link, with `source.method` `"telegram-login-widget"` or `"telegram-mini-app"`, and for bot users with `"telegram-bot"`. Details in [Security](./security.md#your-hooks-run-for-telegram-users). |
 | `rateLimit` | Turns the plugin's rate limits on or off. Better Auth enables rate limiting in production only, by default. |
 | `advanced.defaultCookieAttributes` | Needed for Mini Apps in Telegram Web. See [Mini Apps: cookies](./miniapps.md#inside-telegram-web-cookies-in-an-iframe). |
 

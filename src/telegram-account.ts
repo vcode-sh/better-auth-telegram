@@ -5,10 +5,10 @@ import { createPlaceholderEmail } from "@better-auth/core/utils/email";
 import { APIError, isAPIError } from "better-auth/api";
 import { ERROR_CODES, PLUGIN_ID } from "./constants";
 import type {
+  ResolvedTelegramUser,
   TelegramAccount,
   TelegramIdentity,
   TelegramProvisioningOptions,
-  TelegramUser,
   UserData,
 } from "./telegram-account-state";
 import {
@@ -50,7 +50,7 @@ export { refreshSessionCookie, startSession } from "./telegram-session";
 export async function findOrCreateTelegramUser(
   ctx: GenericEndpointContext,
   options: TelegramProvisioningOptions
-): Promise<TelegramUser> {
+): Promise<ResolvedTelegramUser> {
   return await withTelegramOperation(
     ctx,
     `telegram:${options.identity.telegramId}`,
@@ -61,13 +61,17 @@ export async function findOrCreateTelegramUser(
 async function findOrCreate(
   ctx: GenericEndpointContext,
   options: TelegramProvisioningOptions
-): Promise<TelegramUser> {
+): Promise<ResolvedTelegramUser> {
   const { identity, method } = options;
   const { internalAdapter } = ctx.context;
+  const existing = async (owned: TelegramAccount) => ({
+    user: await signInWithAccount(ctx, owned, identity, method),
+    created: false,
+  });
 
   const account = await findTelegramAccount(ctx, identity.telegramId);
   if (account) {
-    return await signInWithAccount(ctx, account, identity, method);
+    return await existing(account);
   }
 
   const existingUser = await findUserByTelegramId(ctx, identity.telegramId);
@@ -79,7 +83,7 @@ async function findOrCreate(
     // the same transaction, the account) since the lookup above.
     const committed = await findTelegramAccount(ctx, identity.telegramId);
     if (committed) {
-      return await signInWithAccount(ctx, committed, identity, method);
+      return await existing(committed);
     }
     // Same rule as Better Auth's OAuth sign-in linking to an existing user.
     const accountLinking = ctx.context.options.account?.accountLinking;
@@ -90,25 +94,29 @@ async function findOrCreate(
       throw APIError.from("UNAUTHORIZED", ERROR_CODES.ACCOUNT_NOT_LINKED);
     }
     await assertValidUserInfo(ctx, existingUser, "link-account", method);
-    return await withTelegramOperation(ctx, `user:${existingUser.id}`, () =>
-      runWithTransaction(ctx.context.adapter, async () => {
-        const linked = await internalAdapter.linkAccount(
-          accountData(existingUser.id, identity)
-        );
-        if (!linked) {
-          throw APIError.from(
-            "FORBIDDEN",
-            ERROR_CODES.ACCOUNT_CREATION_REJECTED
+    const user = await withTelegramOperation(
+      ctx,
+      `user:${existingUser.id}`,
+      () =>
+        runWithTransaction(ctx.context.adapter, async () => {
+          const linked = await internalAdapter.linkAccount(
+            accountData(existingUser.id, identity)
           );
-        }
-        return await refreshIdentity(
-          ctx,
-          existingUser,
-          linked as TelegramAccount,
-          identity
-        );
-      })
+          if (!linked) {
+            throw APIError.from(
+              "FORBIDDEN",
+              ERROR_CODES.ACCOUNT_CREATION_REJECTED
+            );
+          }
+          return await refreshIdentity(
+            ctx,
+            existingUser,
+            linked as TelegramAccount,
+            identity
+          );
+        })
     );
+    return { user, created: false };
   }
 
   if (!options.allowCreate) {
@@ -124,7 +132,7 @@ async function findOrCreate(
     // /sign-up/email does.
     const created = await findTelegramAccount(ctx, identity.telegramId);
     if (created) {
-      return await signInWithAccount(ctx, created, identity, method);
+      return await existing(created);
     }
     if ((options.userData.email ?? null) !== null) {
       throw APIError.from(
@@ -139,7 +147,10 @@ async function findOrCreate(
   }
 
   try {
-    return await createTelegramUser(ctx, options, email);
+    return {
+      user: await createTelegramUser(ctx, options, email),
+      created: true,
+    };
   } catch (error) {
     // Another server created this Telegram user a moment earlier, and the
     // database refused our copy (unique email): sign in as that user.
@@ -149,7 +160,7 @@ async function findOrCreate(
     if (!created) {
       throw error;
     }
-    return await signInWithAccount(ctx, created, identity, method);
+    return await existing(created);
   }
 }
 

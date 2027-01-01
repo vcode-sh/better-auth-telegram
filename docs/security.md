@@ -58,7 +58,7 @@ What this prevents: forged tokens (only Telegram has the private key), tokens is
 
 **The Login Widget link route accepts one Telegram identity per user.** `/telegram/link` refuses an identity belonging to someone else (409 `TELEGRAM_ALREADY_LINKED_OTHER`), including a Telegram ID already on another user's profile. A second, different identity gives 409 `DIFFERENT_TELEGRAM_ACCOUNT_LINKED`. Better Auth's separate OIDC linking route can attach another OIDC identity; it does not overwrite the user's existing `telegramId`. These checks do not create a database-wide uniqueness constraint.
 
-**Telegram fields can't be edited by users.** `user.telegramId`, `telegramUsername` and `telegramPhoneNumber` are marked `input: false`, so Better Auth's update endpoints ignore them. Only the plugin sets them, from verified Telegram data.
+**Telegram fields can't be edited by users.** `user.telegramId`, `telegramUsername` and `telegramPhoneNumber` are marked `input: false`, so Better Auth's update endpoints ignore them. Only the plugin sets them, from verified Telegram data or from the bot update your server passes to [`resolveTelegramUser`](./bot-users.md#you-vouch-for-the-identity).
 
 Widget and Mini App account lookups tolerate duplicate rows for the same owner, but reject a key belonging to different users with `TELEGRAM_ALREADY_LINKED_OTHER`. Returning Widget, Mini App and OIDC sign-ins recheck account ownership after application validation and profile-update hooks before continuing to session creation. OIDC also rechecks newly created accounts after creation hooks. These checks are not a distributed transaction or a way to revoke existing sessions.
 
@@ -68,7 +68,7 @@ Widget and Mini App account lookups tolerate duplicate rows for the same owner, 
 
 **Unlinking needs a recent sign-in, and never strands the user.** `/telegram/unlink` requires a session younger than `session.freshAge` (403 `SESSION_NOT_FRESH`), so an old stolen session can't remove the owner's Telegram login. It refuses to remove the last sign-in method (400 `CANNOT_UNLINK_LAST_ACCOUNT`) unless you set `account.accountLinking.allowUnlinkingAll: true`.
 
-**Placeholder emails are reserved.** Addresses ending in `@telegram.placeholder.invalid` can only be created by the Login Widget or Mini App sign-in for that exact Telegram ID, and `@telegram-oidc.placeholder.invalid` only by the OIDC sign-in for that `sub`. No user's email can be changed to one (400 `PLACEHOLDER_EMAIL_RESERVED`). Otherwise someone could register a Telegram user's placeholder address with a password and block or take over that account. `.invalid` addresses can't receive mail, so password-reset and magic-link emails can never reach them.
+**Placeholder emails are reserved.** Addresses ending in `@telegram.placeholder.invalid` can only be created by the Login Widget, Mini App or [bot user](./bot-users.md) flow for that exact Telegram ID, and `@telegram-oidc.placeholder.invalid` only by the OIDC sign-in for that `sub`. No user's email can be changed to one (400 `PLACEHOLDER_EMAIL_RESERVED`). Otherwise someone could register a Telegram user's placeholder address with a password and block or take over that account. `.invalid` addresses can't receive mail, so password-reset and magic-link emails can never reach them.
 
 **Login CSRF protection.** `/telegram/signin` and `/telegram/miniapp/signin` refuse browser requests from origins that aren't trusted (403 `INVALID_ORIGIN`), even without cookies, just like Better Auth's `/sign-in/email`. Without this, a page on another site could send the attacker's own valid Telegram data to your server and sign your visitor into the attacker's account. Requests without browser origin headers (for example server-to-server calls) are not affected.
 
@@ -79,7 +79,7 @@ Widget and Mini App account lookups tolerate duplicate rows for the same owner, 
 The plugin creates users, accounts and sessions through Better Auth's internal adapter, so your Better Auth hooks see them:
 
 - **`databaseHooks`** run for user, account and session changes. A refused new user gives 403 `USER_CREATION_REJECTED`; a refused account creation gives 403 `ACCOUNT_CREATION_REJECTED`; a refused session gives 401 `FAILED_TO_CREATE_SESSION`. Required identity updates and account removals also fail explicitly (`IDENTITY_UPDATE_REJECTED`, `ACCOUNT_UNLINK_REJECTED`). The plugin uses transactions for sign-up, link and unlink; rollback requires transaction support in your adapter (enable `transaction: true` for Drizzle or Prisma). On a nontransactional adapter, a refused later write can leave earlier writes in place. After hooks can also run after a transaction commits; a rejected session does not undo those application changes. Inspect the error and stored accounts before retrying.
-- **`user.validateUserInfo`** is called for every Login Widget and Mini App step, with `source.method` set to `"telegram-login-widget"` or `"telegram-mini-app"` and `source.action` set to:
+- **`user.validateUserInfo`** is called for every Login Widget and Mini App step, with `source.method` set to `"telegram-login-widget"` or `"telegram-mini-app"` (`"telegram-bot"` for [bot users](./bot-users.md)) and `source.action` set to:
   - `"create-user"` for a new user,
   - `"sign-in"` for a returning user,
   - `"link-account"` when a sign-in links to an existing user by `telegramId`, and on `/telegram/link`.
@@ -120,7 +120,11 @@ The bot token is the signing key. BotFather creates a new token by revoking the 
 
 ### Simultaneous first sign-ins on several servers
 
-Login Widget and Mini App requests for the same Telegram ID are serialized within one Better Auth instance; explicit links are also serialized by target user. Across instances, this is not a distributed lock. With the built-in Kysely adapter, the normal first sign-up benefits from a transaction and a unique, deterministic placeholder email. That protection does not cover every case: after unlinking, replacement placeholders differ between requests; mapper emails can differ too. First OIDC links for the same `sub` are also serialized within an instance; the rest of the OIDC flow uses Better Auth's own concurrency handling. Multiple servers can still create duplicate Telegram accounts, and nontransactional adapters can leave partial writes. Do not treat the profile index as a uniqueness constraint; check this boundary in your deployment if simultaneous requests can reach different instances.
+Login Widget, Mini App and bot-user requests for the same Telegram ID are serialized within one Better Auth instance; explicit links are also serialized by target user. Across instances, this is not a distributed lock. With the built-in Kysely adapter, the normal first sign-up benefits from a transaction and a unique, deterministic placeholder email. MongoDB has the same protection since Better Auth 1.7.21, whose adapter creates the unique email index; on older versions create it yourself. That protection does not cover every case: after unlinking, replacement placeholders differ between requests; mapper emails can differ too. First OIDC links for the same `sub` are also serialized within an instance; the rest of the OIDC flow uses Better Auth's own concurrency handling. Multiple servers can still create duplicate Telegram accounts, and nontransactional adapters can leave partial writes. Do not treat the profile index as a uniqueness constraint; check this boundary in your deployment if simultaneous requests can reach different instances.
+
+### Edge runtimes without `AsyncLocalStorage`
+
+The plugin keeps the verified OIDC claims in Better Auth's per-request state. Before Better Auth 1.7.27, its edge and browser build could share that state between overlapping requests on a runtime without a global `AsyncLocalStorage`. Node.js, Bun, Deno and Cloudflare Workers don't use that build. If yours does, use Better Auth 1.7.27 or newer.
 
 ### Telegram signing-key rotation
 
@@ -143,7 +147,7 @@ When Telegram starts signing ID tokens with a new key, OIDC sign-ins can fail fo
 ## Production checklist
 
 - [ ] Better Auth is 1.7.17 or newer (`npm ls better-auth`).
-- [ ] `npx auth@1.7.17 check schema` passes against the production database.
+- [ ] `npx auth@1.7.32 check schema` passes against the production database.
 - [ ] The server starts without `[better-auth-telegram]` warnings.
 - [ ] Secrets are in environment variables, not in code or git.
 - [ ] Your site uses HTTPS, and Better Auth's cookies are secure (the default in production).
@@ -154,6 +158,7 @@ When Telegram starts signing ID tokens with a new key, OIDC sign-ins can fail fo
 - [ ] The OIDC bot signs with RS256 or ES256.
 - [ ] `oidc.disableIdTokenSignIn: true` if you don't use ID-token sign-in.
 - [ ] Rate limiting uses shared storage if you run more than one server.
+- [ ] `resolveTelegramUser` only receives users from updates checked with the webhook `secret_token` or fetched with `getUpdates`.
 - [ ] Development and production use different bots.
 
 ## Reporting a vulnerability

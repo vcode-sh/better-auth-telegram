@@ -16,6 +16,7 @@ Supporting modules:
 - **`src/oidc.ts` and `src/oidc-token.ts`** -- Better Auth 1.7 provider factory (`accountSubject` = `sub`, PKCE, nonce, Basic client authentication) and cached JWKS/token verification, including profile-ID normalization before claims are used.
 - **`src/oidc-linking.ts` and `src/oidc-linking-policy.ts`** -- Match a verified OIDC sign-in to an existing Telegram user before Better Auth's account lookup. Require linked identity proof, preserve existing `sub` ownership, and enforce implicit-linking policy and validation hooks.
 - **`src/telegram-account.ts`** -- Find-or-create orchestration for Login Widget and Mini App users. `telegram-account-state.ts` owns shared types, lookups, validation and per-instance operation locks; `telegram-account-user.ts` owns provisioning and profile refresh; `telegram-account-link.ts` owns explicit link/unlink. Writes use Better Auth's internal adapter.
+- **`src/bot-user-endpoints.ts`** -- `auth.api.resolveTelegramUser`: finds or creates a user from a Bot API `User`, through the same orchestration as sign-in. Pathless and `SERVER_ONLY` because nothing is signed; never give it a path. Registered even when `botUsers` is off, so the call can name the missing option.
 - **`src/telegram-session.ts`** -- Creates sessions and renews cookies for Login Widget and Mini App flows.
 - **`src/telegram-identity.ts`** -- Installs database hooks. `telegram-identity-state.ts` holds verified request claims; `telegram-identity-sync.ts` copies and reconciles linked identities; `telegram-identity-session.ts` refreshes OIDC session cookies; `telegram-profile.ts` applies mapped profile updates; `telegram-placeholder.ts` reserves placeholder emails and chooses collision-safe OIDC placeholders.
 - **`src/testing/harness.ts`** -- Stable test-fixture imports. Implementations live in `testing/auth.ts` (memory/SQLite Better Auth), `http-client.ts` (cookie-aware requests), `signed-data.ts` (Widget/Mini App fixtures), `oidc-server.ts` (fake Telegram), `oidc-flow.ts` (sign-in helpers) and `constants.ts` (independent fixture constants).
@@ -35,7 +36,7 @@ Supporting modules:
 
 OIDC (when `oidc.enabled`) uses Better Auth's built-in social login routes (`POST /sign-in/social` with `provider: "telegram-oidc"`, `GET /callback/telegram-oidc`). The plugin injects a `telegram-oidc` social provider via the `init` hook.
 
-Schema conditionally extends `user` table with `telegramId`, `telegramUsername`, and `telegramPhoneNumber` fields, and `account` table with `telegramId` and `telegramUsername` fields — only when Login Widget or Mini App flows are enabled (default). OIDC-only setups (`loginWidget: false`) skip these fields.
+Schema conditionally extends `user` table with `telegramId`, `telegramUsername`, and `telegramPhoneNumber` fields, and `account` table with `telegramId` and `telegramUsername` fields — only when `config.identityFields` is set: Login Widget (default), Mini App or `botUsers`. OIDC-only setups (`loginWidget: false`) skip these fields.
 
 ## Code Style
 
@@ -82,7 +83,7 @@ Single test file: `npx vitest run src/verify.test.ts`
 
 **Build:** tsdown keeps peers and dependencies external; better-call types are inlined into the `.d.ts` on purpose (not our dependency)
 
-**Dev:** Biome 2.6 via ultracite 8, tsdown, TypeScript 7, Vitest 5, happy-dom
+**Dev:** Biome 2.6 via ultracite 8 (Markdown excluded from formatting), tsdown, TypeScript 7, Vitest 5, happy-dom
 
 **Node:** >= 24.0.0 (`engines.node`, tested on 24.0.0, current 24 and 26 in CI); 24 for development (`.nvmrc`)
 
@@ -97,5 +98,6 @@ Single test file: `npx vitest run src/verify.test.ts`
 - Type guards (`validateTelegramAuthData`, `validateMiniAppData`) run before processing. Don't skip validation.
 - Mini App endpoints are conditionally registered (`miniApp.enabled`). Test both enabled and disabled paths.
 - OIDC provider is conditionally injected via `init` hook (`oidc.enabled`). JWT verification in `oidc-token.ts` uses `jose` library -- changes to JWKS fetching or token validation need scrutiny.
+- Bot API `message.from` is a fake user when `sender_chat` is set (documented by Telegram); `validateTelegramBotUser` refuses `is_bot: true`, callers must check `sender_chat`.
 - HTTP status codes: 400 (validation), 401 (auth), 403 (disabled), 404 (not found), 409 (conflict)
 - Coverage thresholds are enforced in CI, but coverage does not prove assertions are useful. Add a test only for meaningful behavior not already protected.

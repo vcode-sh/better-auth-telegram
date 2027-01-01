@@ -6,6 +6,7 @@ Everything the package exports, every endpoint, every error code. This page is f
 
 - [Exports](#exports)
 - [Server: `telegram(options)`](#server-telegramoptions)
+- [Server: `auth.api.resolveTelegramUser`](#server-authapiresolvetelegramuser)
 - [Server: `createTelegramOIDCProvider`](#server-createtelegramoidcprovider)
 - [Client: `telegramClient()`](#client-telegramclient)
 - [Client actions](#client-actions)
@@ -26,7 +27,7 @@ Everything the package exports, every endpoint, every error code. This page is f
 | `createTelegramOIDCProvider` | function: the OIDC provider (used internally) |
 | `TELEGRAM_ERROR_CODES` | object: error codes |
 | `TelegramPluginOptions`, `TelegramOIDCOptions`, `TelegramPluginConfig` | types: options |
-| `TelegramAuthData`, `TelegramMiniAppData`, `TelegramMiniAppUser`, `TelegramMiniAppChat`, `TelegramOIDCClaims`, `TelegramAccountRecord` | types: data |
+| `TelegramAuthData`, `TelegramMiniAppData`, `TelegramMiniAppUser`, `TelegramMiniAppChat`, `TelegramBotUser`, `TelegramOIDCClaims`, `TelegramAccountRecord` | types: data |
 
 **`better-auth-telegram/client`** (browser; contains no server code):
 
@@ -58,8 +59,8 @@ The returned plugin has:
 |---|---|
 | `id` | `"telegram"` |
 | `init` | Adds the `telegram-oidc` social provider (when `oidc.enabled`). Installs database hooks: always the placeholder-email guard; with the Telegram columns, also copying verified OIDC details onto their user and re-checking `user.telegramId` whenever a `telegram` or `telegram-oidc` account is deleted. Logs startup warnings. |
-| `schema` | The [Telegram columns](#database-schema), only when the Login Widget or Mini App is enabled. |
-| `endpoints` | `/telegram/config` always; the three Login Widget endpoints unless `loginWidget: false`; the two Mini App endpoints when `miniApp.enabled`. |
+| `schema` | The [Telegram columns](#database-schema), only when the Login Widget, Mini App or `botUsers` is enabled. |
+| `endpoints` | `/telegram/config` always; the three Login Widget endpoints unless `loginWidget: false`; the two Mini App endpoints when `miniApp.enabled`; and the server-only `resolveTelegramUser`, which has no path. |
 | `rateLimit` | [Rules](#rate-limits) for the enabled endpoints. |
 | `$ERROR_CODES` | [`TELEGRAM_ERROR_CODES`](#error-codes). |
 
@@ -67,7 +68,17 @@ The returned plugin has:
 
 **Plugin registry.** The package augments Better Auth's `BetterAuthPluginRegistry`, so `ctx.getPlugin("telegram")` is typed.
 
-**Calling endpoints from the server.** They are on `auth.api` (`signInWithTelegram`, `linkTelegram`, `unlinkTelegram`, `getTelegramConfig`, `signInWithMiniApp`, `validateMiniApp`). Because they depend on options, TypeScript types them as possibly `undefined`, and their request bodies are not typed.
+**Calling endpoints from the server.** They are on `auth.api` (`signInWithTelegram`, `linkTelegram`, `unlinkTelegram`, `getTelegramConfig`, `signInWithMiniApp`, `validateMiniApp`). Because they depend on options, TypeScript types them as possibly `undefined`, and their request bodies are not typed. The exception is `resolveTelegramUser`: always present and typed.
+
+## Server: `auth.api.resolveTelegramUser`
+
+```ts
+auth.api.resolveTelegramUser({
+  body: { user: TelegramBotUser },
+}): Promise<{ user: TelegramUser; created: boolean }>
+```
+
+Finds or creates the user for a Bot API `User`, without starting a session. Needs `botUsers.enabled`. Server-only: it has no HTTP route and no client action, and it checks no signature. Guide, trust rules and error codes: [Users from bot updates](./bot-users.md).
 
 ## Server: `createTelegramOIDCProvider`
 
@@ -206,6 +217,10 @@ interface TelegramPluginOptions {
     mapMiniAppDataToUser?: (data: TelegramMiniAppUser) => UserData | Promise<UserData>;
   };
   oidc?: TelegramOIDCOptions;
+  botUsers?: {
+    enabled?: boolean; // default false
+    mapBotUserToUser?: (data: TelegramBotUser) => UserData | Promise<UserData>;
+  };
   testMode?: boolean; // default false
 }
 
@@ -287,6 +302,23 @@ interface TelegramMiniAppUser {
   added_to_attachment_menu?: boolean;
   allows_write_to_pm?: boolean;
   photo_url?: string;
+}
+```
+
+### `TelegramBotUser`
+
+The Bot API `User` in a bot update, such as `message.from`. Other fields are allowed and ignored.
+
+```ts
+interface TelegramBotUser {
+  id: number;
+  first_name: string;
+  is_bot?: boolean; // true is refused
+  last_name?: string;
+  username?: string;
+  language_code?: string;
+  is_premium?: boolean;
+  added_to_attachment_menu?: boolean;
 }
 ```
 
@@ -560,6 +592,8 @@ TELEGRAM_ERROR_CODES.CANNOT_UNLINK_LAST_ACCOUNT.code; // "CANNOT_UNLINK_LAST_ACC
 | `INVALID_MINI_APP_DATA_STRUCTURE` | 400 | Invalid Mini App data structure | miniapp/signin |
 | `NO_USER_IN_INIT_DATA` | 400 | No user data in initData | miniapp/signin |
 | `MINI_APP_AUTO_SIGNIN_DISABLED` | 404 | User not found and auto-signin is disabled for Mini Apps | miniapp/signin |
+| `BOT_USERS_DISABLED` | 403 | Resolving users from bot updates is disabled; set botUsers.enabled | `resolveTelegramUser` |
+| `INVALID_BOT_USER` | 400 | Invalid Telegram user: pass the User object of a person (not a bot) from a bot update | `resolveTelegramUser` |
 | `PLACEHOLDER_EMAIL_RESERVED` | 400 | Telegram placeholder email addresses are reserved for Telegram sign-in | Any route that changes a user's email (for example `/change-email`) |
 
 ### Better Auth codes you may see
@@ -589,7 +623,7 @@ Registered only for enabled endpoints. Enforced by Better Auth's rate limiter, w
 
 ## Database schema
 
-Added only when the Login Widget or Mini App is enabled. All fields are optional (nullable) strings, and all must exist in the database.
+Added only when the Login Widget, Mini App or `botUsers` is enabled. All fields are optional (nullable) strings, and all must exist in the database.
 
 **`user`**
 

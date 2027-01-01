@@ -136,11 +136,11 @@ Using something else? Better Auth has a page for [each framework](https://www.be
 ### 6. Create the database tables
 
 ```bash
-npx auth@1.7.17 migrate
-npx auth@1.7.17 check schema
+npx auth@1.7.32 migrate
+npx auth@1.7.32 check schema
 ```
 
-The first command creates Better Auth's tables plus the plugin's Telegram columns. The second should print `Schema check passed against the live database.` Using Prisma or Drizzle? Run `npx auth@1.7.17 generate` instead of `migrate`, then your ORM's own migration ([details](docs/installation.md#3-update-your-database)).
+The first command creates Better Auth's tables plus the plugin's Telegram columns. The second should print `Schema check passed against the live database.` Using Prisma or Drizzle? Run `npx auth@1.7.32 generate` instead of `migrate`, then your ORM's own migration ([details](docs/installation.md#3-update-your-database)).
 
 > **Don't skip this step.** Better Auth refuses to answer any auth request (HTTP 500, "schema mismatch") until the database has every column it expects.
 
@@ -244,14 +244,14 @@ Full guide, including phone numbers and limits: [OIDC](docs/oidc.md).
 
 ## What the plugin stores
 
-When the Login Widget or Mini App is on (the Login Widget is on by default), the plugin adds five optional columns:
+When the Login Widget, Mini App or `botUsers` is on (the Login Widget is on by default), the plugin adds five optional columns:
 
 - `user.telegramId`, `user.telegramUsername`, `user.telegramPhoneNumber`
 - `account.telegramId`, `account.telegramUsername`
 
-An OIDC-only setup (`loginWidget: false`, no Mini App) adds no columns.
+An OIDC-only setup (`loginWidget: false`, no Mini App or `botUsers`) adds no columns.
 
-New users get a **placeholder email** unless you give them a real one: `<telegram id>@telegram.placeholder.invalid` (Login Widget and Mini App) or `<sub>@telegram-oidc.placeholder.invalid` (OIDC). These addresses are reserved for Telegram sign-in, and `emailVerified` stays `false`. More in [Installation](docs/installation.md#placeholder-emails).
+New users get a **placeholder email** unless you give them a real one: `<telegram id>@telegram.placeholder.invalid` (Login Widget, Mini App and bot users) or `<sub>@telegram-oidc.placeholder.invalid` (OIDC). These addresses are reserved for Telegram sign-in, and `emailVerified` stays `false`. More in [Installation](docs/installation.md#placeholder-emails).
 
 ## Documentation
 
@@ -262,6 +262,7 @@ New users get a **placeholder email** unless you give them a real one: `<telegra
 | Add the Login Widget, link and unlink accounts | [Usage](docs/usage.md) |
 | Sign in with OIDC | [OIDC](docs/oidc.md) |
 | Sign in inside a Mini App | [Mini Apps](docs/miniapps.md) |
+| Create users from bot updates such as `/start` | [Users from bot updates](docs/bot-users.md) |
 | See every option | [Configuration](docs/configuration.md) |
 | Understand what is checked, and the known limits | [Security](docs/security.md) |
 | Fix an error | [Troubleshooting](docs/troubleshooting.md) |

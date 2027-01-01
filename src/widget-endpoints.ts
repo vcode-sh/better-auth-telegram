@@ -61,7 +61,7 @@ export function createWidgetEndpoints(config: TelegramPluginConfig) {
       async (ctx) => {
         const { data, identity } = await verifiedWidgetData(config, ctx.body);
 
-        const user = await findOrCreateTelegramUser(ctx, {
+        const { user } = await findOrCreateTelegramUser(ctx, {
           identity,
           userData: {
             name: data.last_name

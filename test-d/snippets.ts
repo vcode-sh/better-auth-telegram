@@ -8,7 +8,7 @@ import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { createAuthClient } from "better-auth/client";
 import { toNextJsHandler } from "better-auth/next-js";
-import type { TelegramAuthData } from "better-auth-telegram";
+import type { TelegramAuthData, TelegramBotUser } from "better-auth-telegram";
 import { telegram } from "better-auth-telegram";
 import {
   TELEGRAM_ERROR_CODES,
@@ -503,4 +503,34 @@ export async function unlinkTelegramV3(showError: (message: string) => void) {
   } else if (error) {
     showError(error.message ?? "Could not remove Telegram.");
   }
+}
+
+// docs/bot-users.md "Call it from your bot"
+declare function saveReferral(referral: {
+  userId: string;
+  payload: string;
+  isNewUser: boolean;
+}): Promise<void>;
+interface Update {
+  message?: { from?: TelegramBotUser; sender_chat?: object; text?: string };
+}
+export async function telegramWebhook(request: Request) {
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  if (
+    !secret ||
+    request.headers.get("x-telegram-bot-api-secret-token") !== secret
+  ) {
+    return new Response(null, { status: 401 });
+  }
+  const { message } = (await request.json()) as Update;
+  if (message?.from && !message.sender_chat) {
+    const [command, payload] = (message.text ?? "").split(" ");
+    if (command === "/start" && payload) {
+      const { user, created } = await auth.api.resolveTelegramUser({
+        body: { user: message.from },
+      });
+      await saveReferral({ userId: user.id, payload, isNewUser: created });
+    }
+  }
+  return new Response(null, { status: 200 });
 }

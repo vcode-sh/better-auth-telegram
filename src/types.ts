@@ -28,6 +28,21 @@ export interface TelegramMiniAppUser {
 }
 
 /**
+ * Bot API `User` from a bot update, such as `message.from`. A mapper written
+ * for `TelegramMiniAppUser` accepts it too.
+ */
+export interface TelegramBotUser {
+  added_to_attachment_menu?: boolean;
+  first_name: string;
+  id: number;
+  is_bot?: boolean;
+  is_premium?: boolean;
+  language_code?: string;
+  last_name?: string;
+  username?: string;
+}
+
+/**
  * Chat object from Telegram Mini Apps
  */
 export interface TelegramMiniAppChat {
@@ -98,7 +113,7 @@ export interface TelegramOIDCClaims {
 
 /**
  * User fields returned by a user mapper (`mapTelegramDataToUser`,
- * `mapMiniAppDataToUser`, `mapOIDCProfileToUser`): the profile plus any
+ * `mapMiniAppDataToUser`, `mapBotUserToUser`, `mapOIDCProfileToUser`): the profile plus any
  * `user.additionalFields`. A mapper may return it in a Promise.
  */
 export interface TelegramMappedUser {
@@ -223,9 +238,31 @@ export interface TelegramPluginOptions {
   botUsername?: string;
 
   /**
+   * Resolve users from bot updates with `auth.api.resolveTelegramUser`, a
+   * server-only call without an HTTP route.
+   */
+  botUsers?: {
+    /**
+     * Allow `auth.api.resolveTelegramUser`. Also adds the Telegram
+     * user/account schema fields, like the Login Widget and Mini App.
+     * @default false
+     */
+    enabled?: boolean;
+
+    /**
+     * Maps the Bot API user to the user the plugin creates. May be async;
+     * throw an `APIError` to refuse. `id` and `emailVerified` are ignored.
+     */
+    mapBotUserToUser?: (
+      data: TelegramBotUser
+    ) => TelegramMappedUser | Promise<TelegramMappedUser>;
+  };
+
+  /**
    * Enable Login Widget endpoints (signin, link, unlink).
    * When false, Widget endpoints are not registered and Telegram-specific
-   * user/account schema fields are omitted (unless Mini App is enabled).
+   * user/account schema fields are omitted (unless Mini App or `botUsers` is
+   * enabled).
    * @default true
    */
   loginWidget?: boolean;

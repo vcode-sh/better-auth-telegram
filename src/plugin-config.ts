@@ -10,6 +10,12 @@ export interface TelegramPluginConfig {
   autoCreateUser: boolean;
   botToken: string;
   botUsername: string;
+  botUsersEnabled: boolean;
+  /** Whether the Telegram user/account schema fields exist. */
+  identityFields: boolean;
+  mapBotUserToUser?: NonNullable<
+    TelegramPluginOptions["botUsers"]
+  >["mapBotUserToUser"];
   mapMiniAppDataToUser?: NonNullable<
     TelegramPluginOptions["miniApp"]
   >["mapMiniAppDataToUser"];
@@ -41,6 +47,7 @@ export function createPluginConfig(
   const {
     botToken,
     botUsername,
+    botUsers,
     allowUserToLink = true,
     autoCreateUser = true,
     loginWidget,
@@ -54,7 +61,8 @@ export function createPluginConfig(
   const widgetEnabled = loginWidget !== false;
   const miniAppEnabled = miniApp?.enabled ?? false;
   const oidcEnabled = oidc?.enabled ?? false;
-  const identityColumns = widgetEnabled || miniAppEnabled;
+  const botUsersEnabled = botUsers?.enabled ?? false;
+  const identityFields = widgetEnabled || miniAppEnabled || botUsersEnabled;
   const warnings: string[] = [];
   const warn = (message: string) =>
     warnings.push(`[better-auth-telegram] ${message}`);
@@ -121,9 +129,9 @@ export function createPluginConfig(
     );
   }
 
-  if (oidcEnabled && oidc?.requestPhone && !identityColumns) {
+  if (oidcEnabled && oidc?.requestPhone && !identityFields) {
     warn(
-      "OIDC: requestPhone is set, but with the Login Widget and Mini App off there is no telegramPhoneNumber column, so the phone number is not stored. Enable the Mini App (or the Login Widget) to get the Telegram columns, or read phone_number from mapOIDCProfileToUser into your own field."
+      "OIDC: requestPhone is set, but with the Login Widget, Mini App and botUsers off there is no telegramPhoneNumber column, so the phone number is not stored. Enable one of them to get the Telegram columns, or read phone_number from mapOIDCProfileToUser into your own field."
     );
   }
 
@@ -146,6 +154,8 @@ export function createPluginConfig(
   return {
     botToken: resolvedBotToken,
     botUsername: resolvedBotUsername,
+    botUsersEnabled,
+    identityFields,
     widgetEnabled,
     miniAppEnabled,
     oidcEnabled,
@@ -156,6 +166,7 @@ export function createPluginConfig(
     miniAppValidateInitData: miniApp?.validateInitData ?? true,
     miniAppAllowAutoSignin: miniApp?.allowAutoSignin ?? true,
     mapTelegramDataToUser,
+    mapBotUserToUser: botUsers?.mapBotUserToUser,
     mapMiniAppDataToUser: miniApp?.mapMiniAppDataToUser,
     oidc,
     warnings,

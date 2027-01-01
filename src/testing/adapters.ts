@@ -104,7 +104,7 @@ function mongoLane(url: string | undefined): AdapterLane {
   return {
     name: "MongoDB",
     url,
-    concurrentServers: false,
+    concurrentServers: true,
     generatedIds: false,
     async create(pluginOptions = {}, authOptions = {}) {
       const client = new MongoClient(url!);

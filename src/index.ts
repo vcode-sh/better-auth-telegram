@@ -1,4 +1,5 @@
 import type { BetterAuthPlugin } from "better-auth";
+import { createBotUserEndpoints } from "./bot-user-endpoints";
 import { createConfigEndpoint } from "./config-endpoint";
 import { ERROR_CODES, PLUGIN_ID } from "./constants";
 import {
@@ -23,6 +24,7 @@ export type { TelegramPluginConfig } from "./plugin-config";
 export type {
   TelegramAccountRecord,
   TelegramAuthData,
+  TelegramBotUser,
   TelegramMappedUser,
   TelegramMiniAppChat,
   TelegramMiniAppData,
@@ -71,10 +73,7 @@ export const telegram = (options: TelegramPluginOptions) => {
           ? {
               context: {
                 socialProviders: [
-                  withTelegramIdentityLinking(
-                    provider,
-                    config.widgetEnabled || config.miniAppEnabled
-                  ),
+                  withTelegramIdentityLinking(provider, config.identityFields),
                   ...ctx.socialProviders,
                 ],
               },
@@ -82,7 +81,7 @@ export const telegram = (options: TelegramPluginOptions) => {
           : {}),
         options: {
           databaseHooks: telegramIdentityHooks(ctx, {
-            identityFields: config.widgetEnabled || config.miniAppEnabled,
+            identityFields: config.identityFields,
             updateUserInfo:
               config.oidcEnabled && !!config.oidc?.updateUserInfoOnSignIn,
           }),
@@ -97,6 +96,7 @@ export const telegram = (options: TelegramPluginOptions) => {
     endpoints: {
       ...(config.widgetEnabled ? createWidgetEndpoints(config) : {}),
       ...(config.miniAppEnabled ? createMiniAppEndpoints(config) : {}),
+      ...createBotUserEndpoints(config),
       ...createConfigEndpoint(config),
     },
 
