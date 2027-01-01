@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * Plugin-level contracts against a real Better Auth instance: startup
  * warnings, which routes exist per mode, what the public config endpoint

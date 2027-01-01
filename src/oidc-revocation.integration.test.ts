@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { afterEach, beforeEach, expect, it as test } from "vitest";
 import type { TelegramOIDCMock } from "./testing/harness";
 import {

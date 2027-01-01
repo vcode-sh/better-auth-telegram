@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * What the plugin sends to Telegram and which ID tokens it accepts back,
  * against a real Better Auth instance and a fake oauth.telegram.org.
@@ -198,8 +197,8 @@ describe("ID token checks", () => {
   it.each([
     ["EdDSA", 200],
     ["ES384", 401],
-  ])("answer a token signed with %s with %i", async (alg, status) => {
-    await replaceTelegram({ alg: alg as "EdDSA" });
+  ] as const)("answer a token signed with %s with %i", async (alg, status) => {
+    await replaceTelegram({ alg });
     const { client } = createMemoryAuth({ loginWidget: false, ...oidc() });
     const token = await telegramMock.sign(telegramClaims({ nonce: "n" }));
 

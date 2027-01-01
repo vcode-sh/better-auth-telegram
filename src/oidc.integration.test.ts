@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * Signing in through the redirect flow: which user, account and session come
  * out of it. The authorization request and the ID token checks are in

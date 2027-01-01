@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { createBotUserEndpoints } from "./bot-user-endpoints";
 import {
@@ -155,6 +154,31 @@ describe("auth.api.resolveTelegramUser", () => {
     } finally {
       provider.restore();
     }
+  });
+
+  it("leaves out fields marked returned: false", async () => {
+    const { auth, db } = createMemoryAuth(
+      { botUsers },
+      {
+        user: {
+          additionalFields: {
+            secretNote: {
+              type: "string",
+              required: false,
+              defaultValue: "s3cret",
+              returned: false,
+            },
+          },
+        },
+      }
+    );
+
+    const { user } = await botApi(auth).resolveTelegramUser({
+      body: { user: from },
+    });
+
+    expect(db.user[0]!.secretNote).toBe("s3cret");
+    expect(user).not.toHaveProperty("secretNote");
   });
 
   it("respects autoCreateUser: false but still finds existing users", async () => {

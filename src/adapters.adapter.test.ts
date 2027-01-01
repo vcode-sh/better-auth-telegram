@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * Adapter lane (`npm run test:adapters`): what only a real database can prove,
  * plus one complete flow per adapter. Sign-in rules are tested on the memory

@@ -24,6 +24,7 @@ npm run dev          # Watch mode build (tsdown) -- for the impatient
 npm run build        # Production build (tsdown: ESM + CJS + DTS, checked by publint + attw) -- the real thing
 npm run type-check   # TypeScript strict check -- the compiler judges you so I don't have to
 npm run test:types   # Type-check a consumer of the built dist/ (run build first)
+npm run test:docs    # Type-check the code samples in README.md and docs/ (run build first)
 npm test             # Run all tests -- you'd be surprised how many people skip this
 npm run test:watch   # Watch mode -- for when you're in the zone
 npm run test:coverage # Coverage report -- inspect gaps; do not optimize the number
@@ -96,10 +97,15 @@ Not guidelines. Not suggestions. Rules.
 
 The rules for what deserves a test are in the [testing-patterns skill](.agents/skills/testing-patterns/SKILL.md), with fixtures and commands in its [repository reference](.agents/skills/testing-patterns/references/repository.md). Coding agents load it by itself.
 
-- **Verification**: crypto tests in `verify.test.ts` and `verify-hardening.test.ts` -- HMAC paths, replay attacks, future `auth_date`, hash format, edge cases
-- **Server plugin**: `widget.integration.test.ts`, `miniapp.integration.test.ts` and `widget-mappers.integration.test.ts` cover Widget/Mini App sign-in, account changes and mapping. OIDC suites are grouped by behavior: `oidc.integration.test.ts`, `oidc-protocol.integration.test.ts`, `oidc-identity.integration.test.ts`, `oidc-profile.integration.test.ts`, `oidc-claims.integration.test.ts` and `oidc-linking.integration.test.ts`. `identity.integration.test.ts` and `hooks.integration.test.ts` cover revocation, placeholders and application hooks. These use real `betterAuth()` instances (memory or SQLite) and a fake Telegram modeled on the live one. Prefer them over mocking Better Auth: mock-only tests passed while OIDC was broken on 1.7
+- **What counts as proof** (`verify.test.ts`): signatures against literal OpenSSL vectors, `auth_date` limits, forged and ambiguous data.
+- **Widget, Mini App and bot** (`widget`, `miniapp`, `bot-users`): sign-in, linking, mappers and the sign-up rules they share.
+- **OIDC** (`oidc`, `oidc-protocol`, `oidc-identity`, `oidc-profile`, `oidc-linking`, `oidc-revocation`, `oidc-server-owned`): the redirect flow, ID token checks, stored identity, mapping, linking, revocation and the documented recipes.
+- **Accounts and setup** (`identity`, `hooks`, `plugin`, `better-auth-config`): identity lifecycle, application hooks, routes and warnings, and Better Auth options.
+- **Adapters** (`adapters.adapter.test.ts`): only what a real database changes, plus one full flow per adapter.
+
+These use real `betterAuth()` instances and a fake Telegram modeled on the live one. Prefer them over mocking Better Auth: mock-only tests passed while OIDC was broken on 1.7. A new test should fail for a bug nothing else catches.
+
 - **Client plugin**: exercise widget behavior through the DOM and session refresh through the real Better Auth client store. Control the external HTTP/script boundary; do not replace the behavior being tested.
-- **Security**: adversarial inputs, timestamp manipulation, malformed data, forged ID tokens
 
 ## Pull Request Process
 
@@ -127,7 +133,7 @@ There is one. It's in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). The short versio
 
 Node.js 24 is the minimum. CI runs these jobs in parallel, and the required `CI` check passes only when all of them do:
 
-- **Package**: lint, types, dependency audit, build and the installed tarball.
+- **Package**: lint, types, dependency audit, build, documentation samples and the installed tarball.
 - **Tests**: the minimum versions together (Node 24.0.0 with Better Auth 1.7.17), Node 24 with coverage, Node 26, and Bun.
 - **Adapters**: one job each for PostgreSQL (with Drizzle and Prisma), MySQL and MongoDB.
 

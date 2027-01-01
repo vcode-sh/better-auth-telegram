@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * Login Widget sign-in, linking and unlinking, and the sign-up rules it
  * shares with the Mini App and bot users.

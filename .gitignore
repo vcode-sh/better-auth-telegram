@@ -28,3 +28,6 @@ voice-tone.md
 
 # Local device recordings and live acceptance logs
 /artifacts/
+
+# Documentation samples extracted by test:docs
+/test-d/docs/samples/

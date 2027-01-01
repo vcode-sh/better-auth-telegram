@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, expect, it, it as test } from "vitest";
 import {
   createMemoryAuth,

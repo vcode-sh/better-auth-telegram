@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { afterEach, describe, expect, it, it as test, vi } from "vitest";
 import type { TestClient } from "./testing/harness";
 import {

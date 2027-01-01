@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * How Telegram's verified claims become user fields: names, the app's
  * mapOIDCProfileToUser, and oidc.updateUserInfoOnSignIn.

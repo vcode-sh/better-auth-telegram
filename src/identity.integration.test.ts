@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * Lifecycle of the Telegram identity stored on the user (`telegramId`):
  * it must only ever be backed by a linked Telegram account, because the

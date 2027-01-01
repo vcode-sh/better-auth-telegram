@@ -32,6 +32,7 @@ jobs:
       # Build includes publint and Are The Types Wrong. The consumer check
       # installs the tarball outside this checkout and checks ESM, CJS and types.
       - run: npm run build
+      - run: npm run test:docs
       - run: npm run test:package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

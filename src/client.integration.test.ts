@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * The client plugin through Better Auth's real `createAuthClient`, talking to
  * a real server (`auth.handler`) instead of a mocked `$fetch`: catches wrong

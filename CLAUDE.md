@@ -48,13 +48,13 @@ Schema conditionally extends `user` table with `telegramId`, `telegramUsername`,
 
 For test authoring, review, pruning or verification decisions, use `/testing-patterns` ([shared instructions](.claude/skills/testing-patterns/SKILL.md)).
 
-- **Vitest** with `happy-dom` environment; `*.integration.test.ts` run in `node` against a real Better Auth instance (see `src/testing/harness.ts`). Prefer those over mocking Better Auth: mock-only tests passed while OIDC was broken on 1.7.
-- Tests co-located in `src/` (`*.test.ts`). OIDC integration suites separate sign-in, protocol, identity, profile, claims and linking; Widget, Mini App and mapper suites cover their corresponding flows.
+- **Vitest** in `node`, against a real Better Auth instance (see `src/testing/harness.ts`); only `client.test.ts` selects `happy-dom`. Prefer those over mocking Better Auth: mock-only tests passed while OIDC was broken on 1.7.
+- Tests co-located in `src/` (`*.test.ts`). OIDC integration suites separate sign-in, protocol, identity, profile, linking and revocation. `widget.integration.test.ts` also holds the sign-up rules shared by the Widget, Mini App and bot. A new test must catch a bug no other test catches.
 - `npm run test:types` compiles `test-d/consumer.ts` against the built `dist/` (run `npm run build` first)
 - `*.adapter.test.ts` (the adapter lane) is excluded from `npm test`; CI runs one job per database. Concurrency and driver typing (PostgreSQL integer ids) only show up there: SQLite serializes every query.
 - Better Auth disables its origin checks under `NODE_ENV=test`; tests of CSRF behavior set `advanced.disableOriginCheck: false`.
 - Coverage: v8 provider, thresholds -- 90% lines/statements/branches, 80% functions
-- `vitest.setup.ts` suppresses happy-dom DOMException warnings for script loading
+- `npm run test:docs` type-checks every TypeScript sample in README.md and `docs/` (except the API reference) against `dist/`; `test-d/docs/app` stands in for the app files they import
 
 ## Commands
 
@@ -62,6 +62,7 @@ For test authoring, review, pruning or verification decisions, use `/testing-pat
 npm run build          # tsdown (ESM + CJS + .d.ts, publint + attw)
 npm run dev            # tsdown --watch
 npm run test:types     # type-check a consumer of dist/
+npm run test:docs      # build first; type-check documentation samples
 npm run test:package   # build first; install and verify the release tarball
 npm run type-check     # tsc --noEmit
 npm run test           # vitest run

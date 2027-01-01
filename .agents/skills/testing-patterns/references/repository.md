@@ -8,7 +8,7 @@ override task scope or authorize installing dependencies or starting services.
 
 | Claim | Owner and existing evidence |
 | --- | --- |
-| Signed Widget/Mini App data, freshness and canonical fields | [verify.ts](../../../../src/verify.ts), [literal vectors](../../../../src/verify.test.ts), [boundary tests](../../../../src/verify-hardening.test.ts) |
+| Signed Widget/Mini App data, freshness and canonical fields | [verify.ts](../../../../src/verify.ts), [literal vectors and limits](../../../../src/verify.test.ts) |
 | OIDC token identity and mapping | [oidc-token.ts](../../../../src/oidc-token.ts), [oidc.ts](../../../../src/oidc.ts), co-located OIDC suites |
 | Account ownership, hooks, revocation and session cookies | [account orchestration](../../../../src/telegram-account.ts), [identity hooks](../../../../src/telegram-identity.ts), [real-adapter suite](../../../../src/adapters.adapter.test.ts) |
 | Client session refresh | [client.ts](../../../../src/client.ts), [real client/server tests](../../../../src/client.integration.test.ts) |
@@ -38,11 +38,11 @@ are sufficient for the commands below; do not install or upgrade tools gratuitou
 
 ```sh
 # Focused default-suite cases; inspect the selected/passed/skipped counts.
-npm test -- src/verify-hardening.test.ts -t 'auth_date freshness'
+npm test -- src/verify.test.ts -t 'auth_date'
 npm test -- src/client.integration.test.ts -t 'disableSignal'
 
 # Scope lint while editing; type-check the package for affected TypeScript.
-./node_modules/.bin/ultracite check src/verify-hardening.test.ts
+./node_modules/.bin/ultracite check src/verify.test.ts
 npm run type-check
 
 # Default suite and its coverage gate.
@@ -55,10 +55,11 @@ bun --bun run test
 # Built public declarations and an isolated installed-package consumer.
 npm run build
 npm run test:types
+npm run test:docs
 npm run test:package
 ```
 
-Default tests use happy-dom unless their file selects Node. `*.adapter.test.ts` is
+Default tests run in Node; `client.test.ts` selects happy-dom. `*.adapter.test.ts` is
 excluded from `npm test`; a passing default suite is not adapter evidence. Coverage
 floors remain 90% lines/statements/branches and 80% functions. Broad/release CI also
 requires lint, type checks, runtime dependency audit, package validation, the minimum
@@ -82,7 +83,7 @@ script, one database per job. Never point `BAT_TEST_*_URL` at a shared database.
 ```sh
 npm run test:adapters                 # every database
 npm run test:adapters mysql           # one; postgres also covers Drizzle and Prisma
-npm run test:adapters postgres -- -t 'rejects account hooks'
+npm run test:adapters postgres -- -t 'never stores an OIDC account'
 ```
 
 The fixtures create named `bat_*` databases, close pools and drop owned databases.

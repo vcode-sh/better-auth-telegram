@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * Telegram OIDC against a real Better Auth instance and a fake
  * oauth.telegram.org (see src/testing/harness.ts).

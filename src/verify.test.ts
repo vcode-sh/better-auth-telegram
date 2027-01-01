@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * What counts as proof of a Telegram identity.
  *

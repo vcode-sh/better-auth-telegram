@@ -1,7 +1,5 @@
-// @vitest-environment node
 /**
- * The two recipes in docs/server-owned-fields.md, without a database. Their
- * code is type-checked in test-d/server-owned*.ts.
+ * The two recipes in docs/server-owned-fields.md, without a database.
  */
 import { defineRequestState } from "@better-auth/core/context";
 import { betterAuth } from "better-auth";

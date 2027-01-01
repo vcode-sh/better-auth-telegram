@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "jsx": "preserve",
+    // Samples import "./auth" and other app files: app/ stands in for them.
+    "rootDirs": ["app", "samples"],
+    "paths": { "@/*": ["./app/*"] }
+  },
+  "files": [],
+  "include": ["app", "samples"]
+}

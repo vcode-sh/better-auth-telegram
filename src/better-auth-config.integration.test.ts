@@ -1,4 +1,3 @@
-// @vitest-environment node
 /**
  * How the Telegram flows behave under Better Auth options and plugins an app
  * may combine them with: origin checks, account linking settings, the
