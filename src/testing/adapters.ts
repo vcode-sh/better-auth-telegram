@@ -6,6 +6,7 @@ import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { generateDrizzleSchema } from "auth/api";
 import { getMigrations } from "better-auth/db/migration";
+import type { Db } from "mongodb";
 import { MongoClient } from "mongodb";
 import { createPool } from "mysql2/promise";
 import pg from "pg";
@@ -22,25 +23,18 @@ import { baseOptions } from "./auth";
 
 export type { AdapterAuth, AdapterLane } from "./adapter-resources";
 
-export const ADAPTER_ENV = {
-  postgres: "BAT_TEST_POSTGRES_URL",
-  mysql: "BAT_TEST_MYSQL_URL",
-  mongodb: "BAT_TEST_MONGODB_URL",
-} as const;
-
 /** A second Better Auth instance sharing the first instance's owned database. */
 export function attach(harness: AdapterAuth): Promise<AdapterAuth> {
   return wrap(harness.options, async () => undefined);
 }
 
-function postgresLane(url: string | undefined): AdapterLane {
+function postgresLane(url: string): AdapterLane {
   return {
     name: "PostgreSQL (Kysely)",
-    url,
-    concurrentServers: true,
-    generatedIds: true,
+    ids: ["serial", "uuid"],
+    transactions: true,
     async create(pluginOptions = {}, authOptions = {}) {
-      const database = await postgresDatabase(url!);
+      const database = await postgresDatabase(url);
       const pool = new pg.Pool({ connectionString: database.url, max: 10 });
       const close = async () => {
         try {
@@ -64,14 +58,13 @@ function postgresLane(url: string | undefined): AdapterLane {
   };
 }
 
-function mysqlLane(url: string | undefined): AdapterLane {
+function mysqlLane(url: string): AdapterLane {
   return {
     name: "MySQL (Kysely)",
-    url,
-    concurrentServers: true,
-    generatedIds: true,
+    ids: ["serial"],
+    transactions: true,
     async create(pluginOptions = {}, authOptions = {}) {
-      const database = await mysqlDatabase(url!);
+      const database = await mysqlDatabase(url);
       // Match Better Auth's documented UTC timezone setting.
       const pool = createPool({
         uri: database.url,
@@ -100,14 +93,34 @@ function mysqlLane(url: string | undefined): AdapterLane {
   };
 }
 
-function mongoLane(url: string | undefined): AdapterLane {
+/**
+ * Better Auth's MongoDB adapter builds its indexes in the background. A build
+ * that commits during a transaction aborts it ("catalog changes"), and until
+ * then user.email is not unique. Returns a wait for the builds started on `db`.
+ */
+function trackIndexBuilds(db: Db) {
+  const builds: Promise<string>[] = [];
+  const getCollection = db.collection.bind(db);
+  db.collection = ((...args: Parameters<Db["collection"]>) => {
+    const collection = getCollection(...args);
+    const createIndex = collection.createIndex.bind(collection);
+    collection.createIndex = ((...index: Parameters<typeof createIndex>) => {
+      const build = createIndex(...index);
+      builds.push(build);
+      return build;
+    }) as typeof createIndex;
+    return collection;
+  }) as Db["collection"];
+  return () => Promise.all(builds);
+}
+
+function mongoLane(url: string): AdapterLane {
   return {
     name: "MongoDB",
-    url,
-    concurrentServers: true,
-    generatedIds: false,
+    ids: ["default"],
+    transactions: true,
     async create(pluginOptions = {}, authOptions = {}) {
-      const client = new MongoClient(url!);
+      const client = new MongoClient(url);
       try {
         await client.connect();
       } catch (error) {
@@ -115,6 +128,7 @@ function mongoLane(url: string | undefined): AdapterLane {
         throw error;
       }
       const db = client.db(uniqueName());
+      const indexesBuilt = trackIndexBuilds(db);
       const close = async () => {
         try {
           await db.dropDatabase();
@@ -127,7 +141,9 @@ function mongoLane(url: string | undefined): AdapterLane {
           ...baseOptions(pluginOptions, authOptions),
           database: mongodbAdapter(db, { client }),
         };
-        return await wrap(options, close);
+        const harness = await wrap(options, close);
+        await indexesBuilt();
+        return harness;
       } catch (error) {
         await close();
         throw error;
@@ -136,16 +152,15 @@ function mongoLane(url: string | undefined): AdapterLane {
   };
 }
 
-function drizzleLane(url: string | undefined): AdapterLane {
+function drizzleLane(url: string): AdapterLane {
   return {
     name: "Drizzle (PostgreSQL)",
-    url,
-    concurrentServers: false,
-    generatedIds: true,
+    ids: ["serial"],
+    transactions: false,
     async create(pluginOptions = {}, authOptions = {}) {
       const { drizzle } = await import("drizzle-orm/node-postgres");
       const { pushSchema } = await import("drizzle-kit/api");
-      const database = await postgresDatabase(url!);
+      const database = await postgresDatabase(url);
       const pool = new pg.Pool({ connectionString: database.url, max: 10 });
       const close = async () => {
         try {
@@ -182,13 +197,24 @@ function drizzleLane(url: string | undefined): AdapterLane {
   };
 }
 
+/** The adapters of every database whose URL is set; at least one must be. */
 export function adapterLanes(): AdapterLane[] {
-  const postgres = process.env[ADAPTER_ENV.postgres];
-  return [
-    postgresLane(postgres),
-    mysqlLane(process.env[ADAPTER_ENV.mysql]),
-    mongoLane(process.env[ADAPTER_ENV.mongodb]),
-    drizzleLane(postgres),
-    prismaLane(postgres),
+  const {
+    BAT_TEST_POSTGRES_URL: postgres,
+    BAT_TEST_MYSQL_URL: mysql,
+    BAT_TEST_MONGODB_URL: mongodb,
+  } = process.env;
+  const lanes = [
+    ...(postgres
+      ? [postgresLane(postgres), drizzleLane(postgres), prismaLane(postgres)]
+      : []),
+    ...(mysql ? [mysqlLane(mysql)] : []),
+    ...(mongodb ? [mongoLane(mongodb)] : []),
   ];
+  if (lanes.length === 0) {
+    throw new Error(
+      "No test database: run `npm run test:adapters`, or set BAT_TEST_POSTGRES_URL, BAT_TEST_MYSQL_URL or BAT_TEST_MONGODB_URL to a throwaway server."
+    );
+  }
+  return lanes;
 }
