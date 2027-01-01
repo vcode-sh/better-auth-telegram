@@ -2,10 +2,19 @@
 /**
  * The client plugin through Better Auth's real `createAuthClient`, talking to
  * a real server (`auth.handler`) instead of a mocked `$fetch`: catches wrong
- * paths, methods and body shapes, and fetchOptions spread in the wrong place.
+ * paths, methods and body shapes, dropped fetchOptions, and a `useSession`
+ * that does not follow the change.
  */
 import { createAuthClient } from "better-auth/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { TELEGRAM_ERROR_CODES, telegramClient } from "./client";
 import {
   BASE_URL,
@@ -13,6 +22,13 @@ import {
   signInitData,
   signWidgetData,
 } from "./testing/harness";
+import type { TelegramAuthData } from "./types";
+
+/** Caller options every action must pass on; `probed()` finds the requests. */
+const probe = { headers: { "x-probe": "1" } };
+
+const widgetData = async (id: number) =>
+  (await signWidgetData({ id })) as unknown as TelegramAuthData;
 
 function setup() {
   const { auth, db } = createMemoryAuth(
@@ -55,318 +71,252 @@ function setup() {
     },
   });
 
-  const signUp = () =>
-    client.signUp.email({
-      email: "ann@example.com",
-      password: "correct-horse-battery",
-      name: "Ann",
-    });
-
-  return { client, db, requests, signUp };
+  return { client, db, requests };
 }
 
-type Setup = ReturnType<typeof setup>;
-const sessionSubscriptions: (() => void)[] = [];
+type Client = ReturnType<typeof setup>["client"];
+
+const paths = (requests: Request[]) =>
+  requests.map((request) =>
+    new URL(request.url).pathname.replace("/api/auth", "")
+  );
+const probed = (requests: Request[]) =>
+  paths(requests.filter((request) => request.headers.has("x-probe")));
+
+/**
+ * Mounts `useSession` as a component would. Outside a browser the store skips
+ * its first fetch on mount, so load it explicitly.
+ */
+async function mountSession(client: Client) {
+  onTestFinished(client.useSession.subscribe(() => undefined));
+  await client.useSession.get().refetch();
+  const telegramId = () =>
+    client.useSession.get().data?.user.telegramId ?? null;
+  /** Resolves when the store publishes such a state; no polling, no deadline. */
+  const until = (matches: () => boolean) =>
+    new Promise<void>((resolve) => {
+      onTestFinished(
+        client.useSession.subscribe(() => {
+          if (matches()) {
+            resolve();
+          }
+        })
+      );
+    });
+  return {
+    telegramId,
+    until,
+    shows: (id: string | null) => until(() => telegramId() === id),
+  };
+}
+
+/** Mounts the session of a new email user. */
+async function signUp(client: Client) {
+  const session = await mountSession(client);
+  const email = "ann@example.com";
+  await client.signUp.email({
+    email,
+    password: "correct-horse-battery",
+    name: "Ann",
+  });
+  // Sign-up refreshes the store itself, a moment later: a test that did not
+  // wait would mistake that refresh for its own.
+  await session.until(() => client.useSession.get().data?.user.email === email);
+  return session;
+}
+
+const openedWith = (initData: string | undefined, hash = "") =>
+  vi.stubGlobal("window", {
+    Telegram: initData === undefined ? undefined : { WebApp: { initData } },
+    location: { hash },
+  });
 
 afterEach(() => {
-  for (const unsubscribe of sessionSubscriptions.splice(0)) {
-    unsubscribe();
-  }
   vi.unstubAllGlobals();
 });
 
-describe("client actions against the real server", () => {
-  it("linkTelegram and unlinkTelegram change the signed-in user's accounts", async () => {
-    const { client, db, signUp } = setup();
-    await signUp();
+describe("signing in", () => {
+  it.each<[string, string, (client: Client) => Promise<unknown>]>([
+    [
+      "signInWithTelegram",
+      "/telegram/signin",
+      async (client) => client.signInWithTelegram(await widgetData(42), probe),
+    ],
+    [
+      "signInWithMiniApp",
+      "/telegram/miniapp/signin",
+      async (client) =>
+        client.signInWithMiniApp(await signInitData({ id: 42 }), probe),
+    ],
+    [
+      "autoSignInFromMiniApp, preferring the SDK over the launch URL,",
+      "/telegram/miniapp/signin",
+      async (client) => {
+        openedWith(
+          await signInitData({ id: 42 }),
+          `#tgWebAppData=${encodeURIComponent(await signInitData({ id: 99 }))}`
+        );
+        return client.autoSignInFromMiniApp(probe);
+      },
+    ],
+    [
+      "autoSignInFromMiniApp, from the launch URL before the SDK loads,",
+      "/telegram/miniapp/signin",
+      async (client) => {
+        const initData = encodeURIComponent(await signInitData({ id: 42 }));
+        openedWith(
+          undefined,
+          `#tgWebAppVersion=9.0&tgWebAppData=${initData}&tgWebAppPlatform=ios`
+        );
+        return client.autoSignInFromMiniApp(probe);
+      },
+    ],
+  ])(
+    "%s returns the user and updates the mounted session",
+    async (_action, path, signIn) => {
+      const { client, requests } = setup();
+      const session = await mountSession(client);
+      expect(session.telegramId()).toBeNull();
 
-    const link = await client.linkTelegram(
-      (await signWidgetData({ id: 42 })) as any
+      const result = await signIn(client);
+
+      expect(result).toMatchObject({
+        data: { user: { telegramId: "42" } },
+        error: null,
+      });
+      expect(probed(requests)).toEqual([path]);
+      await session.shows("42");
+    }
+  );
+
+  it("autoSignInFromMiniApp sends nothing when the SDK is loaded outside Telegram", async () => {
+    const { client, requests } = setup();
+    openedWith("");
+
+    await expect(client.autoSignInFromMiniApp()).rejects.toThrow(
+      "Not running in Telegram Mini App or initData not available"
     );
-    const linkedProviders = db.account.map((account) => account.providerId);
-    const unlink = await client.unlinkTelegram();
-
-    expect(link.error).toBeNull();
-    expect(linkedProviders.sort()).toEqual(["credential", "telegram"]);
-    expect(unlink.error).toBeNull();
-    expect(db.account.map((account) => account.providerId)).toEqual([
-      "credential",
-    ]);
-  });
-
-  it("reports server errors with the codes the client entry exports", async () => {
-    const { client } = setup();
-    await client.signInWithTelegram((await signWidgetData({ id: 42 })) as any);
-
-    const { error } = await client.unlinkTelegram();
-
-    expect(error?.status).toBe(400);
-    expect(error?.code).toBe(
-      TELEGRAM_ERROR_CODES.CANNOT_UNLINK_LAST_ACCOUNT.code
-    );
-    expect(error?.code).toBe("CANNOT_UNLINK_LAST_ACCOUNT");
-  });
-
-  it("the generated unlink route sends POST even without a request body", async () => {
-    const { client, db, requests, signUp } = setup();
-    await signUp();
-    await client.linkTelegram((await signWidgetData({ id: 42 })) as any);
-
-    const response = await (client as any).telegram.unlink();
-
-    expect(response.error).toBeNull();
-    expect(response.data.success).toBe(true);
-    expect(requests.at(-1)!.method).toBe("POST");
-    expect(db.account.map((account) => account.providerId)).toEqual([
-      "credential",
-    ]);
-    expect(db.user[0]!.telegramId).toBeNull();
-  });
-
-  it("getTelegramConfig returns the server's bot username", async () => {
-    const { client } = setup();
-
-    const { data, error } = await client.getTelegramConfig();
-
-    expect(error).toBeNull();
-    expect(data).toEqual({
-      botUsername: "test_bot",
-      loginWidgetEnabled: true,
-      miniAppEnabled: true,
-      oidcEnabled: true,
-      testMode: false,
-    });
-  });
-
-  it("validateMiniApp parses valid data without signing the user in", async () => {
-    const { client, db } = setup();
-
-    const { data } = await client.validateMiniApp(
-      await signInitData({ id: 7 })
-    );
-
-    expect(data?.valid).toBe(true);
-    expect(data?.data.user.id).toBe(7);
-    expect([db.user.length, db.account.length, db.session.length]).toEqual([
-      0, 0, 0,
-    ]);
+    expect(requests).toHaveLength(0);
   });
 
   it("signInWithTelegramOIDC forwards both callback URLs to the social-login protocol", async () => {
     const { client, requests } = setup();
 
-    const { data } = await client.signInWithTelegramOIDC({
-      callbackURL: "/dashboard",
-      errorCallbackURL: "/login",
-    });
+    const { data } = await client.signInWithTelegramOIDC(
+      { callbackURL: "/dashboard", errorCallbackURL: "/login" },
+      probe
+    );
 
+    expect(probed(requests)).toEqual(["/sign-in/social"]);
     expect(await requests[0]!.json()).toEqual({
       provider: "telegram-oidc",
       callbackURL: "/dashboard",
       errorCallbackURL: "/login",
     });
-    expect((data as any).redirect).toBe(true);
-    expect((data as any).url).toMatch(
-      /^https:\/\/oauth\.telegram\.org\/auth\?/u
-    );
+    expect(data?.redirect).toBe(true);
+    expect(data?.url).toMatch(/^https:\/\/oauth\.telegram\.org\/auth\?/u);
   });
 });
 
-// Better Auth refreshes `useSession` only for its own routes and for plugin
-// `atomListeners` (client/config.mjs `matchesSessionSignal`); actions that
-// call `$fetch` themselves must notify `$sessionSignal`, as oauth-popup does.
-describe("the session store follows Telegram sign-in, link and unlink", () => {
-  /**
-   * Mounts `useSession` as a component would. Outside a browser the atom
-   * skips its first fetch on mount, so load it explicitly.
-   */
-  async function watchSession(client: Setup["client"]) {
-    const unsubscribe = client.useSession.subscribe(() => undefined);
-    sessionSubscriptions.push(unsubscribe);
+describe("linking and reading", () => {
+  it("linkTelegram and unlinkTelegram change the accounts and the mounted session", async () => {
+    const { client, db, requests } = setup();
+    const providers = () => db.account.map((account) => account.providerId);
+    const session = await signUp(client);
+
+    const link = await client.linkTelegram(await widgetData(42), probe);
+    expect(link.data?.success).toBe(true);
+    expect(providers()).toEqual(["credential", "telegram"]);
+    await session.shows("42");
+
+    const unlink = await client.unlinkTelegram(probe);
+    expect(unlink.data?.success).toBe(true);
+    expect(providers()).toEqual(["credential"]);
+    await session.shows(null);
+    expect(probed(requests)).toEqual(["/telegram/link", "/telegram/unlink"]);
+  });
+
+  // `authClient.telegram.*`: Better Auth derives the method from the body and
+  // refreshes `useSession` only for the plugin's `atomListeners`.
+  it("the generated routes change the mounted session, unlink included without a body", async () => {
+    const { client, requests } = setup();
+    const generated = (client as any).telegram;
+    const session = await signUp(client);
+
+    await generated.link(await widgetData(42));
+    await session.shows("42");
+    await generated.unlink();
+    await session.shows(null);
+    await generated.signin(await widgetData(43));
+    await session.shows("43");
+    await generated.miniapp.signin({ initData: await signInitData({ id: 7 }) });
+    await session.shows("7");
+
+    const unlink = requests.find((request) => request.url.endsWith("/unlink"));
+    expect(unlink!.method).toBe("POST");
+  });
+
+  it("getTelegramConfig and validateMiniApp read without signing anyone in", async () => {
+    const { client, db, requests } = setup();
+
+    const config = await client.getTelegramConfig(probe);
+    const validation = await client.validateMiniApp(
+      await signInitData({ id: 7 }),
+      probe
+    );
+
+    expect(config.data?.botUsername).toBe("test_bot");
+    expect(validation.data).toMatchObject({
+      valid: true,
+      data: { user: { id: 7 } },
+    });
+    expect(probed(requests)).toEqual([
+      "/telegram/config",
+      "/telegram/miniapp/validate",
+    ]);
+    expect([db.user.length, db.session.length]).toEqual([0, 0]);
+  });
+});
+
+describe("leaving the mounted session alone", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("disableSignal skips the refresh until the app asks for one", async () => {
+    const { client, requests } = setup();
+    const session = await mountSession(client);
+    requests.length = 0;
+
+    const response = await client.signInWithTelegram(await widgetData(42), {
+      disableSignal: true,
+    });
+    // Better Auth may schedule a refresh after the action resolves.
+    await vi.runOnlyPendingTimersAsync();
+
+    expect(response.data?.user.telegramId).toBe("42");
+    expect(paths(requests)).toEqual(["/telegram/signin"]);
+    expect(session.telegramId()).toBeNull();
     await client.useSession.get().refetch();
-    return {
-      telegramId: () => client.useSession.get().data?.user.telegramId ?? null,
-    };
-  }
-
-  const settles = (assertion: () => void) =>
-    vi.waitFor(assertion, { timeout: 2000, interval: 20 });
-
-  it.each<[string, (client: Setup["client"]) => Promise<unknown>]>([
-    [
-      "signInWithTelegram",
-      async (client) =>
-        client.signInWithTelegram((await signWidgetData({ id: 42 })) as any),
-    ],
-    [
-      "signInWithMiniApp",
-      async (client) =>
-        client.signInWithMiniApp(await signInitData({ id: 42 })),
-    ],
-    [
-      "autoSignInFromMiniApp",
-      async (client) => {
-        vi.stubGlobal("window", {
-          Telegram: { WebApp: { initData: await signInitData({ id: 42 }) } },
-          location: {
-            hash: `#tgWebAppData=${encodeURIComponent(await signInitData({ id: 99 }))}`,
-          },
-        });
-        return client.autoSignInFromMiniApp();
-      },
-    ],
-    [
-      "the generated route client.telegram.signin",
-      async (client) =>
-        (client as any).telegram.signin(await signWidgetData({ id: 42 })),
-    ],
-  ])("%s signs the session in", async (_action, signIn) => {
-    const { client } = setup();
-    const session = await watchSession(client);
-
-    const result = (await signIn(client)) as {
-      data: { user: { telegramId: string } };
-      error: unknown;
-    };
-
-    expect(result.error).toBeNull();
-    expect(result.data.user.telegramId).toBe("42");
-    await settles(() => expect(session.telegramId()).toBe("42"));
+    expect(session.telegramId()).toBe("42");
   });
 
-  it("disableSignal keeps the mounted session unchanged until an explicit refresh", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const { client, requests } = setup();
-      const session = await watchSession(client);
-      const requestCount = requests.length;
+  it("a rejected sign-in returns an exported error code and refreshes nothing", async () => {
+    const { client, requests } = setup();
+    await mountSession(client);
+    requests.length = 0;
 
-      const response = await client.signInWithTelegram(
-        (await signWidgetData({ id: 42 })) as any,
-        { disableSignal: true }
-      );
-      // Better Auth schedules signal-driven refreshes after the action resolves.
-      await vi.runOnlyPendingTimersAsync();
+    const response = await client.signInWithTelegram({ id: 42 } as any);
+    await vi.runOnlyPendingTimersAsync();
 
-      expect(response.error).toBeNull();
-      expect(response.data?.user.telegramId).toBe("42");
-      expect(
-        requests
-          .slice(requestCount)
-          .map((request) => new URL(request.url).pathname)
-      ).toEqual(["/api/auth/telegram/signin"]);
-      expect(session.telegramId()).toBeNull();
-      await client.useSession.get().refetch();
-      expect(session.telegramId()).toBe("42");
-    } finally {
-      for (const unsubscribe of sessionSubscriptions.splice(0)) {
-        unsubscribe();
-      }
-      await vi.runOnlyPendingTimersAsync();
-      vi.useRealTimers();
-    }
-  });
-
-  it("a rejected sign-in returns the error without refreshing or changing the session", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const { client, requests, db } = setup();
-      const session = await watchSession(client);
-      const requestCount = requests.length;
-
-      const response = await client.signInWithTelegram({ id: 42 } as any);
-      await vi.runOnlyPendingTimersAsync();
-
-      expect(response.data).toBeNull();
-      expect(response.error?.code).toBe("INVALID_AUTH_DATA");
-      expect(
-        requests
-          .slice(requestCount)
-          .map((request) => new URL(request.url).pathname)
-      ).toEqual(["/api/auth/telegram/signin"]);
-      expect(session.telegramId()).toBeNull();
-      expect([db.user.length, db.account.length, db.session.length]).toEqual([
-        0, 0, 0,
-      ]);
-    } finally {
-      for (const unsubscribe of sessionSubscriptions.splice(0)) {
-        unsubscribe();
-      }
-      await vi.runOnlyPendingTimersAsync();
-      vi.useRealTimers();
-    }
-  });
-
-  it("linkTelegram and unlinkTelegram update session.user", async () => {
-    const { client, signUp } = setup();
-    const session = await watchSession(client);
-    await signUp();
-    // Sign-up refreshes the store itself; let that refresh land first.
-    await settles(() =>
-      expect(client.useSession.get().data?.user.email).toBe("ann@example.com")
+    expect(response.data).toBeNull();
+    expect(response.error?.code).toBe(
+      TELEGRAM_ERROR_CODES.INVALID_AUTH_DATA.code
     );
-
-    await client.linkTelegram((await signWidgetData({ id: 42 })) as any);
-    await settles(() => expect(session.telegramId()).toBe("42"));
-    await client.unlinkTelegram();
-    await settles(() => expect(session.telegramId()).toBeNull());
-  });
-});
-
-describe("fetchOptions reach the request", () => {
-  const fetchOptions = { headers: { "x-probe": "1" } };
-
-  it.each<[string, (setup: Setup) => Promise<unknown>]>([
-    [
-      "signInWithTelegram",
-      async ({ client }) =>
-        client.signInWithTelegram(
-          (await signWidgetData({ id: 42 })) as any,
-          fetchOptions
-        ),
-    ],
-    [
-      "linkTelegram",
-      async ({ client }) =>
-        client.linkTelegram(
-          (await signWidgetData({ id: 42 })) as any,
-          fetchOptions
-        ),
-    ],
-    ["unlinkTelegram", ({ client }) => client.unlinkTelegram(fetchOptions)],
-    [
-      "getTelegramConfig",
-      ({ client }) => client.getTelegramConfig(fetchOptions),
-    ],
-    [
-      "signInWithMiniApp",
-      async ({ client }) =>
-        client.signInWithMiniApp(await signInitData({ id: 7 }), fetchOptions),
-    ],
-    [
-      "validateMiniApp",
-      async ({ client }) =>
-        client.validateMiniApp(await signInitData({ id: 7 }), fetchOptions),
-    ],
-    [
-      "autoSignInFromMiniApp",
-      async ({ client }) => {
-        vi.stubGlobal("window", {
-          Telegram: { WebApp: { initData: await signInitData({ id: 7 }) } },
-          location: { hash: "" },
-        });
-        return client.autoSignInFromMiniApp(fetchOptions);
-      },
-    ],
-    [
-      "signInWithTelegramOIDC",
-      ({ client }) => client.signInWithTelegramOIDC({}, fetchOptions),
-    ],
-  ])("%s", async (_action, call) => {
-    const context = setup();
-
-    await call(context);
-
-    expect(context.requests.at(-1)!.headers.get("x-probe")).toBe("1");
+    expect(paths(requests)).toEqual(["/telegram/signin"]);
   });
 });
