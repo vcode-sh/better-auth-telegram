@@ -8,12 +8,12 @@ import {
   it as test,
   vi,
 } from "vitest";
+import type { TelegramOIDCMock } from "./testing/harness";
 import {
   createMemoryAuth,
   mockTelegramOIDC,
   signInitData,
   signInWithTelegramOIDC,
-  type TelegramOIDCMock,
   telegramClaims,
 } from "./testing/harness";
 

@@ -5,6 +5,23 @@ All notable changes to the better-auth-telegram plugin will be documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.0] - 2027-01-01
+
+Your bot can now create users. Tested with Better Auth 1.7.32; the supported range stays **1.7.17 or newer, below 1.8**. No database migration is needed unless you turn on `botUsers` in an OIDC-only app.
+
+### Added
+
+- **Users from bot updates** ([#67](https://github.com/vcode-sh/better-auth-telegram/issues/67), [#64](https://github.com/vcode-sh/better-auth-telegram/pull/64)). With `botUsers: { enabled: true }`, `auth.api.resolveTelegramUser({ body: { user: message.from } })` finds or creates the user for a bot update such as `/start <payload>` and returns `{ user, created }`. It follows the same lookup, linking and hook rules as a Mini App sign-in, so the bot and a racing first sign-in end up with one user. It starts no session and has no HTTP route: your server vouches for the update. `botUsers.mapBotUserToUser` sets your own fields, and `user.validateUserInfo` sees `source.method: "telegram-bot"`. OIDC-only apps that enable it get the five Telegram columns and must run a migration first. See [Users from bot updates](docs/bot-users.md).
+
+### Changed
+
+- `jose` is now `^6.3.1`.
+- Tests and CI now cover both ends of the Better Auth range, 1.7.17 and 1.7.32. Two upstream changes are worth knowing:
+  - **MongoDB:** from Better Auth 1.7.21 the adapter creates the indexes declared in the schema, including unique `user.email` and the plugin's `user.telegramId`. Simultaneous first sign-ins on several servers now give one user there too. If an index can't be built, Better Auth logs why.
+  - **Edge runtimes without a global `AsyncLocalStorage`:** use Better Auth 1.7.27 or newer. Older versions could share request state, where the plugin keeps verified OIDC claims, between overlapping requests. Node.js, Bun, Deno and Cloudflare Workers are not affected.
+
+Thanks to [@fapspirit](https://github.com/fapspirit) for the proposal and [@smvrnn](https://github.com/smvrnn) for the first implementation.
+
 ## [3.2.2] - 2026-11-05
 
 Safer account changes when cookie caching is enabled, and clearer examples for putting application user IDs and roles into a Telegram session. Upgrade Better Auth and `@better-auth/core` together to **1.7.17 or newer, below 1.8**. No plugin database migration is needed.

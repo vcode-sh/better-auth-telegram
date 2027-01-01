@@ -41,7 +41,7 @@ export const auth = betterAuth({
 });
 ```
 
-Then update the database: `npx auth@1.7.17 migrate` (or `generate` for Prisma and Drizzle) and `npx auth@1.7.17 check schema`. The Mini App needs the [five Telegram columns](./installation.md#3-update-your-database).
+Then update the database: `npx auth@1.7.32 migrate` (or `generate` for Prisma and Drizzle) and `npx auth@1.7.32 check schema`. The Mini App needs the [five Telegram columns](./installation.md#3-update-your-database).
 
 Mini App options (all optional):
 
@@ -57,7 +57,7 @@ Mini App options (all optional):
 Add Telegram's Mini App script to your HTML `<head>`, before your other scripts, without `async` ([Telegram's instructions](https://core.telegram.org/bots/webapps#initializing-mini-apps)):
 
 ```html
-<script src="https://telegram.org/js/telegram-web-app.js?64"></script>
+<script src="https://telegram.org/js/telegram-web-app.js?65"></script>
 ```
 
 It creates `window.Telegram.WebApp`, which holds `initData`.

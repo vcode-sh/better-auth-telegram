@@ -6,12 +6,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTelegramOIDCProvider } from "./oidc";
-import {
-  BOT_TOKEN,
-  mockTelegramOIDC,
-  type TelegramOIDCMock,
-  telegramClaims,
-} from "./testing/harness";
+import type { TelegramOIDCMock } from "./testing/harness";
+import { BOT_TOKEN, mockTelegramOIDC, telegramClaims } from "./testing/harness";
 import type { TelegramOIDCClaims } from "./types";
 
 const CLIENT_SECRET = "client-secret-from-botfather";

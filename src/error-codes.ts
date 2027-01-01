@@ -39,6 +39,10 @@ export const TELEGRAM_ERROR_CODES = defineErrorCodes({
   NO_USER_IN_INIT_DATA: "No user data in initData",
   MINI_APP_AUTO_SIGNIN_DISABLED:
     "User not found and auto-signin is disabled for Mini Apps",
+  BOT_USERS_DISABLED:
+    "Resolving users from bot updates is disabled; set botUsers.enabled",
+  INVALID_BOT_USER:
+    "Invalid Telegram user: pass the User object of a person (not a bot) from a bot update",
   PLACEHOLDER_EMAIL_RESERVED:
     "Telegram placeholder email addresses are reserved for Telegram sign-in",
 });

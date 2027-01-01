@@ -70,7 +70,7 @@ For other frameworks, see [Better Auth's integration guides](https://www.better-
 
 ## 3. Update your database
 
-The plugin stores Telegram details in five extra columns. They are added when the Login Widget or the Mini App is enabled (the Login Widget is enabled by default):
+The plugin stores Telegram details in five extra columns. They are added when the Login Widget, the Mini App or [`botUsers`](./bot-users.md) is enabled (the Login Widget is enabled by default):
 
 | Table | Column | What it holds |
 |---|---|---|
@@ -80,19 +80,19 @@ The plugin stores Telegram details in five extra columns. They are added when th
 | `account` | `telegramId` | The Telegram user ID of this Telegram account. |
 | `account` | `telegramUsername` | The Telegram username of this Telegram account. |
 
-All five may be empty (nullable), but they **must exist**. An OIDC-only setup (`loginWidget: false` and no Mini App) adds no columns.
+All five may be empty (nullable), but they **must exist**. An OIDC-only setup (`loginWidget: false`, no Mini App and no `botUsers`) adds no columns.
 
 Let Better Auth's CLI do the work. Which command depends on how you connect to the database:
 
 ```bash
 # Built-in Kysely adapter (a pg/mysql2 pool, SQLite): applies the changes directly
-npx auth@1.7.17 migrate
+npx auth@1.7.32 migrate
 
 # Prisma or Drizzle: writes the schema file, then run your ORM's migration
-npx auth@1.7.17 generate
+npx auth@1.7.32 generate
 
 # Everyone: confirm the database matches
-npx auth@1.7.17 check schema
+npx auth@1.7.32 check schema
 ```
 
 `check schema` should print `Schema check passed against the live database.`
@@ -175,7 +175,7 @@ Free ngrok addresses change every time ngrok restarts. When that happens, repeat
 
 ## Check that it works
 
-1. `npx auth@1.7.17 check schema` passes.
+1. `npx auth@1.7.32 check schema` passes.
 2. The server starts without `[better-auth-telegram]` warnings.
 3. `https://<your domain>/api/auth/telegram/config` returns your bot's username, for example `{"botUsername":"my_app_login_bot","loginWidgetEnabled":true,...}`.
 4. Your sign-in button appears and signing in creates a user with a `telegramId`.

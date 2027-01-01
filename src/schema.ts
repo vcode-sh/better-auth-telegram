@@ -15,7 +15,7 @@ function telegramSchema() {
           type: "string",
           required: false,
           unique: false,
-          // Every Login Widget / Mini App sign-in looks users up by it.
+          // Every Login Widget, Mini App and bot lookup finds users up by it.
           index: true,
           input: false,
         },
@@ -57,14 +57,14 @@ export type TelegramSchema = ReturnType<typeof telegramSchema>;
  *
  * Adds `telegramId`, `telegramUsername`, `telegramPhoneNumber` to the `user` table
  * and `telegramId`, `telegramUsername` to the `account` table — but only when
- * Login Widget or Mini App flows are enabled. OIDC-only setups skip these fields.
+ * the Login Widget, Mini App or `botUsers` is enabled. OIDC-only setups skip these fields.
  * The type always carries them: they are optional, and simply never set in
  * OIDC-only mode.
  */
 export function createTelegramSchema(
   config: TelegramPluginConfig
 ): TelegramSchema | undefined {
-  if (!(config.widgetEnabled || config.miniAppEnabled)) {
+  if (!config.identityFields) {
     return;
   }
   return telegramSchema();

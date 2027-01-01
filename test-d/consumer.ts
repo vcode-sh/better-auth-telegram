@@ -1,7 +1,8 @@
 // Compiled against the built package (dist/) by `npm run test:types`.
 import { betterAuth } from "better-auth";
 import { createAuthClient } from "better-auth/client";
-import { type TelegramOIDCClaims, telegram } from "better-auth-telegram";
+import type { TelegramBotUser, TelegramOIDCClaims } from "better-auth-telegram";
+import { telegram } from "better-auth-telegram";
 import { telegramClient } from "better-auth-telegram/client";
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
@@ -23,6 +24,27 @@ export const signInPath = auth.api.signInWithTelegram?.path satisfies
   | "/telegram/signin"
   | undefined;
 
+// Always callable, unlike the HTTP endpoints, and never on the client.
+export async function botUsers() {
+  const { user, created } = await auth.api.resolveTelegramUser({
+    body: { user: { id: 7, is_bot: false, first_name: "Ann" } },
+  });
+  typed(created) satisfies boolean;
+  typed(user.id) satisfies string;
+  typed(user.telegramId) satisfies string | null | undefined;
+  await auth.api.resolveTelegramUser({
+    // @ts-expect-error Bot API ids are numbers
+    body: { user: { id: "7", first_name: "Ann" } },
+  });
+}
+
+// One mapper can serve the Mini App and the bot.
+const language = (user: TelegramBotUser) => ({ language: user.language_code });
+export const sharedMapper = telegram({
+  miniApp: { enabled: true, mapMiniAppDataToUser: language },
+  botUsers: { enabled: true, mapBotUserToUser: language },
+});
+
 // The module augmentation types getPlugin("telegram").
 export async function pluginRegistry() {
   const ctx = await auth.$context;
@@ -34,6 +56,8 @@ export async function pluginRegistry() {
 const client = createAuthClient({ plugins: [telegramClient()] });
 typed(client.signInWithTelegram);
 typed(client.signInWithTelegramOIDC);
+// @ts-expect-error resolving a bot user has no HTTP route to call
+export const notOnClient = client.resolveTelegramUser;
 
 // The verified mapper profile normalizes Telegram numeric IDs to strings.
 export const id: TelegramOIDCClaims["id"] = "8306595751";

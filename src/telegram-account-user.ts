@@ -4,15 +4,17 @@ import type { Account } from "better-auth";
 import { APIError } from "better-auth/api";
 import { parseAdditionalUserInputFromProviderProfile } from "better-auth/db";
 import { ERROR_CODES } from "./constants";
+import type {
+  TelegramAccount,
+  TelegramIdentity,
+  TelegramProvisioningMethod,
+  TelegramProvisioningOptions,
+  TelegramUser,
+} from "./telegram-account-state";
 import {
   accountData,
   assertValidUserInfo,
   findTelegramAccount,
-  type TelegramAccount,
-  type TelegramIdentity,
-  type TelegramProvisioningMethod,
-  type TelegramProvisioningOptions,
-  type TelegramUser,
 } from "./telegram-account-state";
 
 /** Application hooks may revoke or move the account while a sign-in is awaiting them. */

@@ -40,14 +40,14 @@ Find what you see, then follow the fix. Each entry is: **what you see**, why it 
 
 **What you see:** every Better Auth request answers 500, and the server log shows `Database schema mismatch` (or `Prisma schema mismatch`, `Drizzle schema mismatch`) with `Missing columns` such as `user.telegramId`.
 
-**Why:** Better Auth 1.7.3 and newer checks that the database has every column it needs before answering any request. The plugin adds five columns when the Login Widget or Mini App is on.
+**Why:** Better Auth 1.7.3 and newer checks that the database has every column it needs before answering any request. The plugin adds five columns when the Login Widget, Mini App or `botUsers` is on.
 
 **Fix:**
 
 ```bash
-npx auth@1.7.17 migrate        # built-in Kysely adapter (pg, mysql2, SQLite)
-npx auth@1.7.17 generate       # Prisma or Drizzle; then run your ORM's migration
-npx auth@1.7.17 check schema   # should print "Schema check passed against the live database."
+npx auth@1.7.32 migrate        # built-in Kysely adapter (pg, mysql2, SQLite)
+npx auth@1.7.32 generate       # Prisma or Drizzle; then run your ORM's migration
+npx auth@1.7.32 check schema   # should print "Schema check passed against the live database."
 ```
 
 Upgrading from v2? Run it anyway: v3 adds an index on `user.telegramId`. In OIDC-only mode the plugin adds no columns, so a mismatch there comes from Better Auth's own tables. More: [Installation: database](./installation.md#3-update-your-database).
@@ -333,7 +333,7 @@ BotFather rejects `localhost`, with `http` and with `https`. Use a [tunnel](./in
 
 ### OIDC sign-in doesn't find my existing Login Widget user
 
-Upgrade to 3.2.0 or newer. OIDC now finds existing Login Widget and Mini App users by a verified Telegram ID backed by a linked account. Check that the Login Widget or Mini App is enabled, the Telegram columns exist, the OIDC token includes the profile `id`, and Better Auth permits implicit account linking. An unlinked identity or a stale `telegramId` field alone does not grant access.
+Upgrade to 3.2.0 or newer. OIDC now finds existing Login Widget and Mini App users by a verified Telegram ID backed by a linked account. Check that the Login Widget, Mini App or `botUsers` is enabled, the Telegram columns exist, the OIDC token includes the profile `id`, and Better Auth permits implicit account linking. An unlinked identity or a stale `telegramId` field alone does not grant access.
 
 If an older version already created two users, this update keeps the existing OIDC account attached to its current owner; it does not merge users or their application data. See [Use one user across sign-in methods](./oidc.md#use-one-user-across-sign-in-methods).
 
@@ -346,7 +346,7 @@ Known limitation: with Better Auth's `oauth-proxy` plugin, the token is checked 
 Check all of these:
 
 1. `oidc.requestPhone: true` is set.
-2. The Telegram columns exist: the Login Widget or Mini App must be enabled. In OIDC-only mode there is no `telegramPhoneNumber` column (the plugin warns at startup).
+2. The Telegram columns exist: the Login Widget, Mini App or `botUsers` must be enabled. In OIDC-only mode there is no `telegramPhoneNumber` column (the plugin warns at startup).
 3. The user agreed in Telegram's separate phone dialog.
 4. The bot signs with RS256 or ES256 (EdDSA and ES256K get no phone number).
 

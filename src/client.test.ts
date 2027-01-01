@@ -7,7 +7,8 @@
  * supplies the bot configuration the widget needs.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type TelegramWidget, telegramClient } from "./client";
+import type { TelegramWidget } from "./client";
+import { telegramClient } from "./client";
 import type { TelegramAuthData } from "./types";
 
 const WIDGET_SCRIPT = "https://telegram.org/js/telegram-widget.js?24";

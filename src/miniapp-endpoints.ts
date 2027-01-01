@@ -71,7 +71,7 @@ export function createMiniAppEndpoints(config: TelegramPluginConfig) {
         }
 
         const miniAppUser = data.user;
-        const user = await findOrCreateTelegramUser(ctx, {
+        const { user } = await findOrCreateTelegramUser(ctx, {
           identity: {
             telegramId: String(miniAppUser.id),
             username: miniAppUser.username,

@@ -7,6 +7,7 @@ import { betterAuth } from "better-auth";
 import { createAuthMiddleware } from "better-auth/api";
 import { deleteSessionCookie } from "better-auth/cookies";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { TelegramOIDCMock, TestClient } from "./testing/harness";
 import {
   baseOptions,
   createClient,
@@ -15,8 +16,6 @@ import {
   signInitData,
   signInWithTelegramOIDC,
   signWidgetData,
-  type TelegramOIDCMock,
-  type TestClient,
   telegramClaims,
 } from "./testing/harness";
 

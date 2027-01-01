@@ -1,4 +1,5 @@
 import type { BetterAuthPlugin } from "better-auth";
+import { createBotUserEndpoints } from "./bot-user-endpoints";
 import { createConfigEndpoint } from "./config-endpoint";
 import { ERROR_CODES, PLUGIN_ID } from "./constants";
 import {
@@ -8,7 +9,8 @@ import {
 import { createTelegramOIDCProvider } from "./oidc";
 import { withTelegramIdentityLinking } from "./oidc-linking";
 import { createPluginConfig } from "./plugin-config";
-import { createTelegramSchema, type TelegramSchema } from "./schema";
+import type { TelegramSchema } from "./schema";
+import { createTelegramSchema } from "./schema";
 import {
   refreshSessionAfterOIDC,
   telegramIdentityHooks,
@@ -16,13 +18,13 @@ import {
 import type { TelegramPluginOptions } from "./types";
 import { createWidgetEndpoints, getWidgetRateLimits } from "./widget-endpoints";
 
-// biome-ignore lint/performance/noBarrelFile: Public API re-export
 export { TELEGRAM_ERROR_CODES } from "./error-codes";
 export { createTelegramOIDCProvider } from "./oidc";
 export type { TelegramPluginConfig } from "./plugin-config";
 export type {
   TelegramAccountRecord,
   TelegramAuthData,
+  TelegramBotUser,
   TelegramMappedUser,
   TelegramMiniAppChat,
   TelegramMiniAppData,
@@ -71,10 +73,7 @@ export const telegram = (options: TelegramPluginOptions) => {
           ? {
               context: {
                 socialProviders: [
-                  withTelegramIdentityLinking(
-                    provider,
-                    config.widgetEnabled || config.miniAppEnabled
-                  ),
+                  withTelegramIdentityLinking(provider, config.identityFields),
                   ...ctx.socialProviders,
                 ],
               },
@@ -82,7 +81,7 @@ export const telegram = (options: TelegramPluginOptions) => {
           : {}),
         options: {
           databaseHooks: telegramIdentityHooks(ctx, {
-            identityFields: config.widgetEnabled || config.miniAppEnabled,
+            identityFields: config.identityFields,
             updateUserInfo:
               config.oidcEnabled && !!config.oidc?.updateUserInfoOnSignIn,
           }),
@@ -97,6 +96,7 @@ export const telegram = (options: TelegramPluginOptions) => {
     endpoints: {
       ...(config.widgetEnabled ? createWidgetEndpoints(config) : {}),
       ...(config.miniAppEnabled ? createMiniAppEndpoints(config) : {}),
+      ...createBotUserEndpoints(config),
       ...createConfigEndpoint(config),
     },
 

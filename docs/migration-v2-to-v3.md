@@ -53,12 +53,12 @@ Follow the [Better Auth 1.7 upgrade guide](https://www.better-auth.com/docs/guid
 
 First check for duplicate `(providerId, accountId)` pairs, as Better Auth's [upgrade guide](https://www.better-auth.com/docs/guides/1-7-upgrade-guide#check-for-duplicate-account-keys) requires. Keep different users separate when resolving them. If you briefly ran Better Auth 1.7.0–1.7.2, also follow its steps for the retired `account.issuer` column before applying migrations.
 
-Use the CLI version matching Better Auth. These examples use the tested 1.7.17 release:
+Use the CLI version matching Better Auth. These examples use the tested 1.7.32 release:
 
 ```bash
-npx auth@1.7.17 migrate        # built-in Kysely adapter (pg, mysql2, SQLite)
-npx auth@1.7.17 generate       # Prisma or Drizzle; then run your ORM's migration
-npx auth@1.7.17 check schema   # must print "Schema check passed against the live database."
+npx auth@1.7.32 migrate        # built-in Kysely adapter (pg, mysql2, SQLite)
+npx auth@1.7.32 generate       # Prisma or Drizzle; then run your ORM's migration
+npx auth@1.7.32 check schema   # must print "Schema check passed against the live database."
 ```
 
 Why: Better Auth 1.7.3 and newer answers **every** request with HTTP 500 until the database matches the schema. v3 adds an index on `user.telegramId` (it makes every Login Widget and Mini App sign-in faster). The five Telegram columns are the same as in v2.
@@ -278,7 +278,7 @@ These still work, but you can remove them:
 ## Check that the upgrade worked
 
 1. `npm ls better-auth-telegram better-auth` shows 3.x and 1.7.17 or newer.
-2. `npx auth@1.7.17 check schema` prints `Schema check passed against the live database.`
+2. `npx auth@1.7.32 check schema` prints `Schema check passed against the live database.`
 3. The server starts without `[better-auth-telegram]` warnings ([what they mean](./configuration.md#startup-warnings)).
 4. `GET /api/auth/telegram/config` lists the methods you expect as enabled.
 5. Sign in once with each method you use. A **new** Telegram user gets an email ending in `.placeholder.invalid`; existing users keep theirs.

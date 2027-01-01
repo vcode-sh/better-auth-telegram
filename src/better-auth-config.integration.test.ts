@@ -11,6 +11,7 @@ import { getMigrations } from "better-auth/db/migration";
 import { admin, bearer, multiSession } from "better-auth/plugins";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { telegram } from "./index";
+import type { TelegramOIDCMock, TestClient } from "./testing/harness";
 import {
   BASE_URL,
   BOT_TOKEN,
@@ -21,8 +22,6 @@ import {
   signInitData,
   signInWithTelegramOIDC,
   signWidgetData,
-  type TelegramOIDCMock,
-  type TestClient,
   telegramClaims,
 } from "./testing/harness";
 

@@ -2,10 +2,8 @@
 import { createAuthClient } from "better-auth/client";
 import { afterEach, expect, it as test, vi } from "vitest";
 import { telegramClient } from "./client";
-import {
-  createTelegramWidgetActions,
-  type TelegramWidget,
-} from "./client-widget";
+import type { TelegramWidget } from "./client-widget";
+import { createTelegramWidgetActions } from "./client-widget";
 import { BASE_URL, createMemoryAuth } from "./testing/harness";
 import type { TelegramAuthData } from "./types";
 

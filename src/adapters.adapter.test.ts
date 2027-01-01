@@ -5,15 +5,16 @@
  * its URL is set (see src/testing/adapters.ts).
  */
 import { afterEach, beforeEach, describe, expect, it as test } from "vitest";
-import { type AdapterAuth, adapterLanes, attach } from "./testing/adapters";
+import type { createBotUserEndpoints } from "./bot-user-endpoints";
+import type { AdapterAuth } from "./testing/adapters";
+import { adapterLanes, attach } from "./testing/adapters";
+import type { TelegramOIDCMock, TestClient } from "./testing/harness";
 import {
   createClient,
   mockTelegramOIDC,
   signInitData,
   signInWithTelegramOIDC,
   signWidgetData,
-  type TelegramOIDCMock,
-  type TestClient,
   telegramClaims,
 } from "./testing/harness";
 
@@ -456,8 +457,8 @@ describe.each(adapterLanes())("$name", (lane) => {
   });
 
   // Two servers on one database: no shared memory, only the database's
-  // unique `user.email` decides. MongoDB has no unique indexes (Better Auth
-  // creates none), so it can't decide.
+  // unique `user.email` decides. On MongoDB that needs Better Auth 1.7.21,
+  // the first version whose adapter creates the unique index.
   describe.skipIf(!(lane.url && lane.concurrentServers))("two servers", () => {
     test("signs concurrent first sign-ins on two servers into a single user", async () => {
       const first = await open();
@@ -480,6 +481,31 @@ describe.each(adapterLanes())("$name", (lane) => {
       expect(responses.map((response) => response.json.session.userId)).toEqual(
         new Array(4).fill(users[0]!.id)
       );
+    });
+
+    // A bot worker and the web server are often separate processes, so the
+    // in-process guard alone can't make /start and the Mini App agree.
+    test("resolves a bot user and the racing first Mini App sign-in to one user", async () => {
+      const first = await open({}, { botUsers: { enabled: true } });
+      const second = await attach(first);
+      const bot = first.auth.api as unknown as ReturnType<
+        typeof createBotUserEndpoints
+      >;
+      const initData = await signInitData({ id: TELEGRAM_ID });
+
+      const [resolved, signedIn] = await Promise.all([
+        bot.resolveTelegramUser({
+          body: { user: { id: TELEGRAM_ID, first_name: "Ann" } },
+        }),
+        createClient(second.auth).post("/telegram/miniapp/signin", {
+          initData,
+        }),
+      ]);
+
+      expect(signedIn.status).toBe(200);
+      expect(signedIn.json.user.id).toBe(resolved.user.id);
+      expect(await first.rows("user")).toHaveLength(1);
+      expect(await first.rows("account")).toHaveLength(1);
     });
   });
 

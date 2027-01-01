@@ -93,7 +93,7 @@ All OIDC options are in [Configuration: OIDC](./configuration.md#oidc-options).
 
 ### 3. Update the database
 
-Run `npx auth@1.7.17 migrate` (or `generate` for Prisma and Drizzle), then `npx auth@1.7.17 check schema`, as in [Installation](./installation.md#3-update-your-database). An OIDC-only setup adds no columns of its own, but Better Auth's own tables must exist.
+Run `npx auth@1.7.32 migrate` (or `generate` for Prisma and Drizzle), then `npx auth@1.7.32 check schema`, as in [Installation](./installation.md#3-update-your-database). An OIDC-only setup adds no columns of its own, but Better Auth's own tables must exist.
 
 ## Add the sign-in button
 
@@ -139,7 +139,7 @@ A new OIDC user gets:
 - **email**: an unverified placeholder, normally `<sub>@telegram-oidc.placeholder.invalid` for short email-safe subjects; opaque or long subjects use a bounded derived label ([why](./installation.md#placeholder-emails)).
 - an **account** with provider ID `telegram-oidc` and account ID `sub`.
 
-When the Login Widget or Mini App is also enabled, the Telegram columns exist and the plugin copies more details from the verified ID token after each OIDC sign-up, sign-in and link. When that changes the signed-in user, the plugin issues the new session cookie again with the stored user, so the session (including `session.cookieCache` and stateless mode) carries the new values right away. Framework cookie plugins such as `nextCookies()` must come last in `plugins`, as Better Auth requires, so they forward that cookie:
+When the Login Widget, Mini App or `botUsers` is also enabled, the Telegram columns exist and the plugin copies more details from the verified ID token after each OIDC sign-up, sign-in and link. When that changes the signed-in user, the plugin issues the new session cookie again with the stored user, so the session (including `session.cookieCache` and stateless mode) carries the new values right away. Framework cookie plugins such as `nextCookies()` must come last in `plugins`, as Better Auth requires, so they forward that cookie:
 
 | ID token claim | Copied to |
 |---|---|
@@ -208,7 +208,7 @@ Since 3.2.0, a user can start with OIDC, the Login Widget or a Mini App and late
 
 The plugin uses the verified Telegram profile `id`, then checks that a linked Telegram account still proves that identity. A profile field by itself is not enough, and multiple users claiming the same Telegram ID are rejected instead of choosing an owner. The new OIDC account keeps Telegram's `sub` as its account ID; existing account keys and users are not migrated.
 
-This matching requires the Telegram columns (the Login Widget or Mini App must be enabled), a database containing the existing user and linked account, and a verified OIDC token with the `profile` claim `id`. OIDC-only setups and tokens without that claim keep the normal OIDC behavior. Better Auth's `account.accountLinking.enabled: false` or `disableImplicitLinking: true` prevents automatic linking; signed-in users can use [explicit linking](#link-telegram-oidc-to-a-signed-in-user) when their policy permits it.
+This matching requires the Telegram columns (the Login Widget, Mini App or `botUsers` must be enabled), a database containing the existing user and linked account, and a verified OIDC token with the `profile` claim `id`. OIDC-only setups and tokens without that claim keep the normal OIDC behavior. Better Auth's `account.accountLinking.enabled: false` or `disableImplicitLinking: true` prevents automatic linking; signed-in users can use [explicit linking](#link-telegram-oidc-to-a-signed-in-user) when their policy permits it.
 
 **Application validation.** Before a first cross-flow link, the plugin calls `user.validateUserInfo` for `link-account` and `sign-in`. Better Auth checks `sign-in` again during its normal continuation, so keep this callback repeatable. A refusal in the initial checks prevents the link; a later refusal or session failure can leave a successfully linked account in place, without issuing a session.
 
@@ -238,7 +238,7 @@ What to expect:
 
 - Telegram shows the user a **separate consent dialog** for the phone number.
 - The number arrives as **digits only, without `+`**, for example `971577777777`.
-- It is stored in `user.telegramPhoneNumber`, which only exists when the Login Widget or Mini App is enabled. In OIDC-only mode the plugin warns at startup that the number won't be stored. If you need it there, read `claims.phone_number` in `mapOIDCProfileToUser` and return it in a field of your own (declared in Better Auth's `user.additionalFields`).
+- It is stored in `user.telegramPhoneNumber`, which only exists when the Login Widget, Mini App or `botUsers` is enabled. In OIDC-only mode the plugin warns at startup that the number won't be stored. If you need it there, read `claims.phone_number` in `mapOIDCProfileToUser` and return it in a field of your own (declared in Better Auth's `user.additionalFields`).
 - If a later sign-in brings no phone number, the stored one is kept.
 - We have not verified what Telegram sends when a user declines only the phone dialog.
 

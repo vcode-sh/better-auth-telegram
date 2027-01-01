@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { setTimeout } from "node:timers/promises";
 import { describe, expect, it, it as test, vi } from "vitest";
+import type { TestClient } from "./testing/harness";
 import {
   createMemoryAuth,
   createSqliteAuth,
@@ -8,7 +9,6 @@ import {
   signInitData,
   signInWithTelegramOIDC,
   signWidgetData,
-  type TestClient,
 } from "./testing/harness";
 
 async function signUp(client: TestClient) {

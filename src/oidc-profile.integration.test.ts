@@ -6,13 +6,13 @@
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TelegramOIDCMock } from "./testing/harness";
 import {
   baseOptions,
   createClient,
   createMemoryAuth,
   mockTelegramOIDC,
   signInWithTelegramOIDC,
-  type TelegramOIDCMock,
   telegramClaims,
 } from "./testing/harness";
 import type { TelegramOIDCClaims } from "./types";

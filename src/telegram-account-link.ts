@@ -2,13 +2,12 @@ import type { GenericEndpointContext } from "@better-auth/core";
 import { runWithTransaction } from "@better-auth/core/context";
 import { APIError } from "better-auth/api";
 import { ERROR_CODES, PLUGIN_ID } from "./constants";
+import type { TelegramIdentity, TelegramUser } from "./telegram-account-state";
 import {
   accountData,
   assertValidUserInfo,
   findTelegramAccount,
   findUserByTelegramId,
-  type TelegramIdentity,
-  type TelegramUser,
   withTelegramOperation,
 } from "./telegram-account-state";
 import { reconcileTelegramIdentity } from "./telegram-identity-sync";

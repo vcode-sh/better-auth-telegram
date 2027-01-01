@@ -22,7 +22,6 @@ export type {
   TelegramUser,
 } from "./client-types";
 export type { TelegramWidget, TelegramWidgetOptions } from "./client-widget";
-// biome-ignore lint/performance/noBarrelFile: Preserve the package's public client exports.
 export { TELEGRAM_ERROR_CODES } from "./error-codes";
 
 type TelegramPlugin = typeof telegram;

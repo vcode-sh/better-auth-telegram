@@ -1,8 +1,9 @@
 name: Dependabot Auto-merge
 
-# This privileged event reads metadata only. Never check out or run PR code here.
+# The job can write to the repository: it reads metadata only. Never check out
+# or run PR code here. GitHub blocks pull_request_target in public repositories.
 on:
-  pull_request_target:
+  pull_request:
     types: [ opened, reopened, synchronize ]
 
 permissions: {}

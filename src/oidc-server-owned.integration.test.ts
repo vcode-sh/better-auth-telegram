@@ -3,13 +3,12 @@ import { defineRequestState } from "@better-auth/core/context";
 import { betterAuth } from "better-auth";
 import { decodeJwt } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AuthOptions, TelegramOIDCMock } from "./testing/harness";
 import {
-  type AuthOptions,
   baseOptions,
   createClient,
   mockTelegramOIDC,
   signInWithTelegramOIDC,
-  type TelegramOIDCMock,
   telegramClaims,
 } from "./testing/harness";
 
