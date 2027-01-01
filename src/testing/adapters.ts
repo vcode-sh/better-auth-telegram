@@ -10,9 +10,8 @@ import { MongoClient } from "mongodb";
 import { createPool } from "mysql2/promise";
 import pg from "pg";
 import { prismaLane } from "./adapter-prisma";
+import type { AdapterAuth, AdapterLane } from "./adapter-resources";
 import {
-  type AdapterAuth,
-  type AdapterLane,
   generatedDirectory,
   mysqlDatabase,
   postgresDatabase,

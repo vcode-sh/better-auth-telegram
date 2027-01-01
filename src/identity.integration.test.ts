@@ -5,6 +5,7 @@
  * Login Widget and Mini App sign users in by it.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { TelegramOIDCMock, TestClient } from "./testing/harness";
 import {
   createClient,
   createMemoryAuth,
@@ -13,8 +14,6 @@ import {
   signInitData,
   signInWithTelegramOIDC,
   signWidgetData,
-  type TelegramOIDCMock,
-  type TestClient,
   telegramClaims,
 } from "./testing/harness";
 

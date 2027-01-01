@@ -1,5 +1,4 @@
 /** Stable imports for tests; the fixtures themselves stay grouped by responsibility. */
-// biome-ignore lint/performance/noBarrelFile: Tests share this compatibility facade while fixture modules avoid circular imports.
 export {
   type AuthOptions,
   baseOptions,

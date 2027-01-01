@@ -3,13 +3,8 @@
  * PKCE, echoed nonce, 30-second tokens and errors returned as HTTP 200.
  */
 import { createHash } from "node:crypto";
-import {
-  exportJWK,
-  generateKeyPair,
-  type JWTPayload,
-  type KeyObject,
-  SignJWT,
-} from "jose";
+import type { JWTPayload, KeyObject } from "jose";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { vi } from "vitest";
 import {
   BOT_ID,

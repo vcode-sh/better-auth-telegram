@@ -8,7 +8,8 @@ import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { createAuthClient } from "better-auth/client";
 import { toNextJsHandler } from "better-auth/next-js";
-import { type TelegramAuthData, telegram } from "better-auth-telegram";
+import type { TelegramAuthData } from "better-auth-telegram";
+import { telegram } from "better-auth-telegram";
 import {
   TELEGRAM_ERROR_CODES,
   telegramClient,

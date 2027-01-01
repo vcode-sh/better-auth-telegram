@@ -7,12 +7,12 @@ import {
 } from "better-auth/api";
 import { ERROR_CODES, SUCCESS_MESSAGES } from "./constants";
 import type { TelegramPluginConfig } from "./plugin-config";
+import type { TelegramIdentity } from "./telegram-account";
 import {
   findOrCreateTelegramUser,
   linkTelegramAccount,
   refreshSessionCookie,
   startSession,
-  type TelegramIdentity,
   unlinkTelegramAccount,
 } from "./telegram-account";
 import type { TelegramAuthData } from "./types";

@@ -5,15 +5,15 @@
  * its URL is set (see src/testing/adapters.ts).
  */
 import { afterEach, beforeEach, describe, expect, it as test } from "vitest";
-import { type AdapterAuth, adapterLanes, attach } from "./testing/adapters";
+import type { AdapterAuth } from "./testing/adapters";
+import { adapterLanes, attach } from "./testing/adapters";
+import type { TelegramOIDCMock, TestClient } from "./testing/harness";
 import {
   createClient,
   mockTelegramOIDC,
   signInitData,
   signInWithTelegramOIDC,
   signWidgetData,
-  type TelegramOIDCMock,
-  type TestClient,
   telegramClaims,
 } from "./testing/harness";
 

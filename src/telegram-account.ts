@@ -4,17 +4,19 @@ import { BASE_ERROR_CODES } from "@better-auth/core/error";
 import { createPlaceholderEmail } from "@better-auth/core/utils/email";
 import { APIError, isAPIError } from "better-auth/api";
 import { ERROR_CODES, PLUGIN_ID } from "./constants";
+import type {
+  TelegramAccount,
+  TelegramIdentity,
+  TelegramProvisioningOptions,
+  TelegramUser,
+  UserData,
+} from "./telegram-account-state";
 import {
   accountData,
   assertValidUserInfo,
   findTelegramAccount,
   findUserByTelegramId,
   hasLinkedTelegramIdentity,
-  type TelegramAccount,
-  type TelegramIdentity,
-  type TelegramProvisioningOptions,
-  type TelegramUser,
-  type UserData,
   withTelegramOperation,
 } from "./telegram-account-state";
 import {
@@ -23,7 +25,6 @@ import {
   signInWithAccount,
 } from "./telegram-account-user";
 
-// biome-ignore lint/performance/noBarrelFile: Keep existing internal imports stable across the extraction.
 export {
   linkTelegramAccount,
   unlinkTelegramAccount,

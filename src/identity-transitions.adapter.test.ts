@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it as test } from "vitest";
-import { type AdapterAuth, adapterLanes } from "./testing/adapters";
+import type { AdapterAuth } from "./testing/adapters";
+import { adapterLanes } from "./testing/adapters";
 import {
   mockTelegramOIDC,
   signInitData,

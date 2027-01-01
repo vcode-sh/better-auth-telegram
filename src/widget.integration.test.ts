@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { APIError } from "better-auth/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { MemoryDB } from "./testing/harness";
 import {
   createClient,
   createMemoryAuth,
   createSqliteAuth,
-  type MemoryDB,
   signInitData,
   signWidgetData,
 } from "./testing/harness";

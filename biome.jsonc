@@ -3,7 +3,8 @@
   "extends": ["ultracite/biome/core", "ultracite/biome/vitest"],
   "files": {
     // examples/ and test/ are standalone Next.js apps with their own deps.
-    "includes": ["!!examples", "!!test"]
+    // Biome now formats Markdown; padding every table on each edit is churn.
+    "includes": ["!!examples", "!!test", "!!**/*.md"]
   },
   "assist": {
     "actions": {

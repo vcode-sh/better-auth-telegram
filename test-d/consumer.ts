@@ -1,7 +1,8 @@
 // Compiled against the built package (dist/) by `npm run test:types`.
 import { betterAuth } from "better-auth";
 import { createAuthClient } from "better-auth/client";
-import { type TelegramOIDCClaims, telegram } from "better-auth-telegram";
+import type { TelegramOIDCClaims } from "better-auth-telegram";
+import { telegram } from "better-auth-telegram";
 import { telegramClient } from "better-auth-telegram/client";
 
 type IsAny<T> = 0 extends 1 & T ? true : false;

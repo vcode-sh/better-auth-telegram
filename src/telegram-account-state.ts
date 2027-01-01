@@ -13,8 +13,7 @@ export interface TelegramIdentity {
 
 /** Provisioning method reported to `user.validateUserInfo`. */
 export type TelegramProvisioningMethod =
-  | "telegram-login-widget"
-  | "telegram-mini-app";
+  "telegram-login-widget" | "telegram-mini-app";
 
 export interface UserData {
   email?: string | null | undefined;

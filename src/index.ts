@@ -8,7 +8,8 @@ import {
 import { createTelegramOIDCProvider } from "./oidc";
 import { withTelegramIdentityLinking } from "./oidc-linking";
 import { createPluginConfig } from "./plugin-config";
-import { createTelegramSchema, type TelegramSchema } from "./schema";
+import type { TelegramSchema } from "./schema";
+import { createTelegramSchema } from "./schema";
 import {
   refreshSessionAfterOIDC,
   telegramIdentityHooks,
@@ -16,7 +17,6 @@ import {
 import type { TelegramPluginOptions } from "./types";
 import { createWidgetEndpoints, getWidgetRateLimits } from "./widget-endpoints";
 
-// biome-ignore lint/performance/noBarrelFile: Public API re-export
 export { TELEGRAM_ERROR_CODES } from "./error-codes";
 export { createTelegramOIDCProvider } from "./oidc";
 export type { TelegramPluginConfig } from "./plugin-config";

@@ -10,7 +10,6 @@ import {
 import { isAllowedPlaceholder } from "./telegram-placeholder";
 import { updateUserInfo } from "./telegram-profile";
 
-// biome-ignore lint/performance/noBarrelFile: Keep existing internal imports stable across the extraction.
 export { refreshSessionAfterOIDC } from "./telegram-identity-session";
 export { rememberVerifiedClaims } from "./telegram-identity-state";
 export { reconcileTelegramIdentity } from "./telegram-identity-sync";

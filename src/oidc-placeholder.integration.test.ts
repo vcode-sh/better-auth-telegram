@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { TelegramOIDCMock } from "./testing/harness";
 import {
   createMemoryAuth,
   mockTelegramOIDC,
   signInWithTelegramOIDC,
-  type TelegramOIDCMock,
   telegramClaims,
 } from "./testing/harness";
 

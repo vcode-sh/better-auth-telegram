@@ -6,8 +6,8 @@ import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { generatePrismaSchema } from "auth/api";
 import { afterAll } from "vitest";
+import type { AdapterLane } from "./adapter-resources";
 import {
-  type AdapterLane,
   generatedDirectory,
   postgresDatabase,
   wrap,
