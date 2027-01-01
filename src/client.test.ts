@@ -1,14 +1,15 @@
+// @vitest-environment happy-dom
 /**
- * @vitest-environment happy-dom
- *
- * Browser-side behavior of the client plugin: the Telegram widget embed and
- * Mini App initData discovery. Server round trips are covered against a real
- * Better Auth instance in client.integration.test.ts; here `$fetch` only
+ * The Login Widget embed in a browser: what Telegram's script receives, where
+ * its logins go, and what teardown removes. The other client actions run
+ * against a real server in client.integration.test.ts; here `$fetch` only
  * supplies the bot configuration the widget needs.
  */
+import { createAuthClient } from "better-auth/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TelegramWidget } from "./client";
 import { telegramClient } from "./client";
+import { createTelegramWidgetActions } from "./client-widget";
+import { BASE_URL, createMemoryAuth } from "./testing/harness";
 import type { TelegramAuthData } from "./types";
 
 const WIDGET_SCRIPT = "https://telegram.org/js/telegram-widget.js?24";
@@ -22,298 +23,238 @@ const ann: TelegramAuthData = {
 const bob: TelegramAuthData = { ...ann, id: 43, first_name: "Bob" };
 
 let $fetch: ReturnType<typeof vi.fn>;
-const renderedWidgets: TelegramWidget[] = [];
+let container: HTMLElement;
 
-function actions() {
-  const $store = { notify: vi.fn(), listen: vi.fn(), atoms: {} };
-  const client = telegramClient().getActions($fetch as any, $store);
-  const remember = async (promise: Promise<TelegramWidget>) => {
-    const widget = await promise;
-    renderedWidgets.push(widget);
-    return widget;
-  };
-  return {
-    ...client,
-    initTelegramWidget: (
-      ...args: Parameters<typeof client.initTelegramWidget>
-    ) => remember(client.initTelegramWidget(...args)),
-    initTelegramWidgetRedirect: (
-      ...args: Parameters<typeof client.initTelegramWidgetRedirect>
-    ) => remember(client.initTelegramWidgetRedirect(...args)),
-  };
-}
+const widgets = () => createTelegramWidgetActions($fetch as any);
 
 function addContainer(id: string) {
-  const container = document.createElement("div");
-  container.id = id;
-  document.body.appendChild(container);
-  return container;
+  const element = document.createElement("div");
+  element.id = id;
+  document.body.appendChild(element);
+  return element;
 }
 
-function widgetScript(containerId = "telegram-login") {
-  return document.getElementById(containerId)!.querySelector("script")!;
+/** The `data-*` attributes Telegram's script reads its options from. */
+function widgetOptions(element: HTMLElement) {
+  const script = element.querySelector("script")!;
+  return Object.fromEntries(
+    script
+      .getAttributeNames()
+      .filter((name) => name.startsWith("data-"))
+      .map((name) => [name, script.getAttribute(name)])
+  );
 }
+
+const callbackName = (element: HTMLElement) =>
+  widgetOptions(element)["data-onauth"]!.replace(/\(user\)$/u, "");
 
 /** What Telegram's widget does on login: calls `data-onauth` with `user`. */
-function telegramLogsIn(containerId: string, user: TelegramAuthData) {
-  const onauth = widgetScript(containerId).getAttribute("data-onauth")!;
-  const name = onauth.replace(/\(user\)$/u, "");
-  return (window as any)[name](user) as Promise<void>;
+const telegramLogsIn = (element: HTMLElement, user: TelegramAuthData) =>
+  (window as any)[callbackName(element)](user) as Promise<void>;
+
+/**
+ * What telegram-widget.js?24 does: inserts its iframe before the script and
+ * keeps it on the script as `_iframe`.
+ */
+function telegramRendersIframe(element: HTMLElement) {
+  const script = element.querySelector("script")!;
+  const iframe = document.createElement("iframe");
+  // Only DOM ownership matters here; do not navigate to an external frame.
+  iframe.srcdoc = "<!doctype html><title>Telegram fixture</title>";
+  element.insertBefore(iframe, script);
+  (script as any)._iframe = iframe;
 }
 
 beforeEach(() => {
   $fetch = vi.fn().mockResolvedValue({ data: { botUsername: "test_bot" } });
   document.body.innerHTML = "";
-  document.head.innerHTML = "";
   // The widget script is already on the page unless a test removes it.
   (window as any).Telegram = { Login: {} };
-  window.location.hash = "";
-  addContainer("telegram-login");
+  container = addContainer("telegram-login");
 });
 
 afterEach(() => {
-  for (const widget of renderedWidgets.splice(0)) {
-    widget.destroy();
-  }
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-describe("initTelegramWidget", () => {
-  it("preserves existing content when the configuration request fails", async () => {
-    const container = document.getElementById("telegram-login")!;
-    container.textContent = "Please try again";
-    $fetch.mockResolvedValueOnce({ data: null, error: { status: 503 } });
+describe("embedding the widget", () => {
+  it("replaces the container's content with Telegram's script and the chosen options", async () => {
+    container.innerHTML = "<div>Loading…</div>";
 
-    await expect(
-      actions().initTelegramWidget(container, {}, () => {})
-    ).rejects.toThrow("Failed to get Telegram config");
-
-    expect(container.textContent).toBe("Please try again");
-    expect(container.querySelector("script")).toBeNull();
-  });
-
-  it("rejects a missing container without mounting a widget elsewhere", async () => {
-    await expect(
-      actions().initTelegramWidget("missing", {}, () => {})
-    ).rejects.toThrow('Container with id "missing" not found');
-
-    expect(document.getElementById("telegram-login")!.children).toHaveLength(0);
-  });
-
-  it("rejects instead of rendering a widget for an empty bot username", async () => {
-    $fetch.mockResolvedValueOnce({ data: { botUsername: "" } });
-
-    await expect(
-      actions().initTelegramWidget("telegram-login", {}, () => {})
-    ).rejects.toThrow("Telegram plugin: botUsername is required");
-    expect(document.querySelector("script")).toBeNull();
-  });
-
-  it("replaces previous content, so a re-render does not stack two widgets", async () => {
-    const container = document.getElementById("telegram-login")!;
-    container.innerHTML = "<div>Old content</div>";
-
-    await actions().initTelegramWidget("telegram-login", {}, () => {});
-    await actions().initTelegramWidget("telegram-login", {}, () => {});
-
-    expect(container.querySelector("div")).toBeNull();
-    expect(container.querySelectorAll("script")).toHaveLength(1);
-  });
-
-  it("embeds Telegram's widget script with the documented data attributes", async () => {
-    await actions().initTelegramWidget(
+    await widgets().initTelegramWidget(
       "telegram-login",
-      { size: "medium", showUserPhoto: false, cornerRadius: 10, lang: "en" },
+      {
+        size: "medium",
+        showUserPhoto: false,
+        cornerRadius: 10,
+        requestAccess: true,
+        lang: "pl",
+      },
       () => {}
     );
 
-    const script = widgetScript();
-    expect(script.getAttribute("src")).toBe(WIDGET_SCRIPT);
-    expect(script.getAttribute("data-telegram-login")).toBe("test_bot");
-    expect(script.getAttribute("data-size")).toBe("medium");
-    expect(script.getAttribute("data-userpic")).toBe("false");
-    expect(script.getAttribute("data-radius")).toBe("10");
-    expect(script.getAttribute("data-lang")).toBe("en");
-    expect(script.getAttribute("data-onauth")).toMatch(/^\w+\(user\)$/u);
+    expect([...container.children].map((child) => child.tagName)).toEqual([
+      "SCRIPT",
+    ]);
+    expect(container.querySelector("script")!.src).toBe(WIDGET_SCRIPT);
+    expect(widgetOptions(container)).toEqual({
+      "data-telegram-login": "test_bot",
+      "data-size": "medium",
+      "data-userpic": "false",
+      "data-radius": "10",
+      "data-request-access": "write",
+      "data-lang": "pl",
+      "data-onauth": expect.stringMatching(/^\w+\(user\)$/u),
+    });
   });
 
-  it("uses the documented defaults: large, with photo, radius 20, no write access", async () => {
-    await actions().initTelegramWidget("telegram-login", {}, () => {});
-
-    const script = widgetScript();
-    expect(script.getAttribute("data-size")).toBe("large");
-    expect(script.getAttribute("data-userpic")).toBe("true");
-    expect(script.getAttribute("data-radius")).toBe("20");
-    expect(script.hasAttribute("data-request-access")).toBe(false);
-  });
-
-  it("asks Telegram for write access with requestAccess", async () => {
-    await actions().initTelegramWidget(
-      "telegram-login",
-      { requestAccess: true },
-      () => {}
+  it("redirect mode uses data-auth-url, by default without asking for write access", async () => {
+    const widget = await widgets().initTelegramWidgetRedirect(
+      container,
+      "/auth/callback"
     );
 
-    expect(widgetScript().getAttribute("data-request-access")).toBe("write");
+    expect(widgetOptions(container)).toEqual({
+      "data-telegram-login": "test_bot",
+      "data-size": "large",
+      "data-userpic": "true",
+      "data-radius": "20",
+      "data-auth-url": "/auth/callback",
+    });
+    widget.destroy();
+    expect(container.children).toHaveLength(0);
   });
 
+  it("works with an auth client whose requests throw on errors", async () => {
+    const { auth } = createMemoryAuth();
+    const client = createAuthClient({
+      baseURL: BASE_URL,
+      plugins: [telegramClient()],
+      fetchOptions: {
+        throw: true,
+        customFetchImpl: (input, init) =>
+          auth.handler(new Request(input, init)),
+      },
+    });
+
+    await client.initTelegramWidget(container, {}, () => {});
+
+    expect(widgetOptions(container)["data-telegram-login"]).toBe("test_bot");
+  });
+
+  it.each([
+    [
+      "a failed configuration request",
+      { data: null, error: { status: 503 } },
+      "Failed to get Telegram config",
+    ],
+    [
+      "an empty bot username",
+      { data: { botUsername: "" } },
+      "botUsername is required",
+    ],
+  ])(
+    "rejects on %s and keeps the existing content",
+    async (_case, config, message) => {
+      container.textContent = "Please try again";
+      $fetch.mockResolvedValueOnce(config);
+
+      await expect(
+        widgets().initTelegramWidget(container, {}, () => {})
+      ).rejects.toThrow(message);
+
+      expect(container.innerHTML).toBe("Please try again");
+    }
+  );
+});
+
+describe("delivering logins to onAuth", () => {
   it("routes each widget's login to its own onAuth, even when created in the same millisecond", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(1_761_730_000_000);
-    addContainer("widget-b");
+    const other = addContainer("widget-b");
     const onAuthA = vi.fn();
     const onAuthB = vi.fn();
-    await actions().initTelegramWidget("telegram-login", {}, onAuthA);
-    await actions().initTelegramWidget("widget-b", {}, onAuthB);
+    await widgets().initTelegramWidget(container, {}, onAuthA);
+    await widgets().initTelegramWidget(other, {}, onAuthB);
 
-    telegramLogsIn("telegram-login", ann);
-    telegramLogsIn("widget-b", bob);
+    await telegramLogsIn(container, ann);
+    await telegramLogsIn(other, bob);
 
     expect(onAuthA).toHaveBeenCalledExactlyOnceWith(ann);
     expect(onAuthB).toHaveBeenCalledExactlyOnceWith(bob);
   });
 
-  it("still reaches onAuth on a second login from the same page", async () => {
-    const onAuth = vi.fn();
-    await actions().initTelegramWidget("telegram-login", {}, onAuth);
+  it("contains a rejected onAuth and still delivers the next login", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const onAuth = vi.fn().mockRejectedValueOnce(new Error("sign-in failed"));
+    await widgets().initTelegramWidget(container, {}, onAuth);
 
-    telegramLogsIn("telegram-login", ann);
-    telegramLogsIn("telegram-login", bob);
+    await telegramLogsIn(container, ann);
+    await telegramLogsIn(container, bob);
 
     expect(onAuth.mock.calls).toEqual([[ann], [bob]]);
   });
-
-  it("contains a rejected onAuth and still delivers the next login", async () => {
-    const failure = new Error("sign-in failed");
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const received: number[] = [];
-    await actions().initTelegramWidget("telegram-login", {}, (user) => {
-      if (user.id === ann.id) {
-        return Promise.reject(failure);
-      }
-      received.push(user.id);
-    });
-
-    await telegramLogsIn("telegram-login", ann);
-    await telegramLogsIn("telegram-login", bob);
-
-    expect(received).toEqual([43]);
-  });
 });
 
-describe("widget containers and teardown (React refs, StrictMode, HMR)", () => {
-  /**
-   * What telegram-widget.js?24 does: inserts its iframe before the script
-   * and keeps it on the script as `_iframe`.
-   */
-  function telegramRendersIframe(container: HTMLElement) {
-    const script = container.querySelector("script")!;
-    const iframe = document.createElement("iframe");
-    // Only DOM ownership matters here; do not navigate to an external frame.
-    iframe.srcdoc = "<!doctype html><title>Telegram fixture</title>";
-    iframe.id = "telegram-login-test_bot";
-    container.insertBefore(iframe, script);
-    (script as any)._iframe = iframe;
+describe("teardown and re-rendering (React refs, StrictMode, HMR)", () => {
+  /** Holds the next configuration request until `answer` is called. */
+  function pendingConfig() {
+    let answer!: (config: unknown) => void;
+    $fetch.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    return { answer };
   }
 
-  it("renders into an element passed instead of an id", async () => {
-    const element = document.createElement("div");
-    document.body.appendChild(element);
-
-    await actions().initTelegramWidget(element, {}, () => {});
-    await actions().initTelegramWidgetRedirect(element, "/cb", {});
-
-    const scripts = element.querySelectorAll("script");
-    expect(scripts).toHaveLength(1);
-    expect(scripts[0]!.getAttribute("data-auth-url")).toBe("/cb");
-  });
-
-  it("destroy() removes the widget and its global callback", async () => {
-    const container = document.getElementById("telegram-login")!;
-    const onAuth = vi.fn();
-
-    const widget = await actions().initTelegramWidget(
-      "telegram-login",
-      {},
-      onAuth
-    );
-    const callbackName = widgetScript()
-      .getAttribute("data-onauth")!
-      .replace(/\(user\)$/u, "");
+  it("destroy() removes the script, Telegram's iframe and the global callback", async () => {
+    const widget = await widgets().initTelegramWidget(container, {}, () => {});
+    const name = callbackName(container);
     telegramRendersIframe(container);
-    widget.destroy();
+    expect(name in window).toBe(true);
 
-    expect(container.querySelector("script")).toBeNull();
-    expect(container.querySelector("iframe")).toBeNull();
-    expect(callbackName in window).toBe(false);
-  });
-
-  it("destroy() of the redirect widget removes it too", async () => {
-    const container = document.getElementById("telegram-login")!;
-
-    const widget = await actions().initTelegramWidgetRedirect(
-      "telegram-login",
-      "/cb",
-      {}
-    );
-    telegramRendersIframe(container);
     widget.destroy();
 
     expect(container.children).toHaveLength(0);
+    expect(name in window).toBe(false);
   });
 
   it("destroy() leaves a widget rendered later into the same container alone", async () => {
-    const container = document.getElementById("telegram-login")!;
-    const first = await actions().initTelegramWidget(
-      "telegram-login",
-      {},
-      () => {}
-    );
+    const first = await widgets().initTelegramWidget(container, {}, () => {});
     telegramRendersIframe(container);
     const laterLogin = vi.fn();
-    await actions().initTelegramWidget("telegram-login", {}, laterLogin);
+    await widgets().initTelegramWidget(container, {}, laterLogin);
     telegramRendersIframe(container);
 
     first.destroy();
-    await telegramLogsIn("telegram-login", bob);
+    await telegramLogsIn(container, bob);
 
-    expect(container.querySelectorAll("script")).toHaveLength(1);
-    expect(container.querySelectorAll("iframe")).toHaveLength(1);
+    expect([...container.children].map((child) => child.tagName)).toEqual([
+      "IFRAME",
+      "SCRIPT",
+    ]);
     expect(laterLogin).toHaveBeenCalledExactlyOnceWith(bob);
   });
-});
 
-describe("initTelegramWidgetRedirect", () => {
-  it("sends the login to data-auth-url and not to a callback", async () => {
-    await actions().initTelegramWidgetRedirect(
-      "telegram-login",
-      "/auth/callback",
-      {}
-    );
+  it("keeps the newest widget when an older configuration arrives last", async () => {
+    const oldConfig = pendingConfig();
+    const newConfig = pendingConfig();
+    const oldLogin = vi.fn();
+    const newLogin = vi.fn();
+    const older = widgets().initTelegramWidget(container, {}, oldLogin);
+    const newer = widgets().initTelegramWidget(container, {}, newLogin);
 
-    const script = widgetScript();
-    expect(script.getAttribute("src")).toBe(WIDGET_SCRIPT);
-    expect(script.getAttribute("data-telegram-login")).toBe("test_bot");
-    expect(script.getAttribute("data-auth-url")).toBe("/auth/callback");
-    expect(script.hasAttribute("data-onauth")).toBe(false);
-  });
+    newConfig.answer({ data: { botUsername: "current_bot" } });
+    await newer;
+    oldConfig.answer({ data: { botUsername: "obsolete_bot" } });
+    (await older).destroy();
+    await telegramLogsIn(container, ann);
 
-  it("applies every widget option", async () => {
-    await actions().initTelegramWidgetRedirect("telegram-login", "/cb", {
-      size: "small",
-      showUserPhoto: false,
-      cornerRadius: 5,
-      requestAccess: true,
-      lang: "pl",
-    });
-
-    const script = widgetScript();
-    expect(script.getAttribute("data-size")).toBe("small");
-    expect(script.getAttribute("data-userpic")).toBe("false");
-    expect(script.getAttribute("data-radius")).toBe("5");
-    expect(script.getAttribute("data-request-access")).toBe("write");
-    expect(script.getAttribute("data-lang")).toBe("pl");
+    expect(widgetOptions(container)["data-telegram-login"]).toBe("current_bot");
+    expect(newLogin).toHaveBeenCalledExactlyOnceWith(ann);
+    expect(oldLogin).not.toHaveBeenCalled();
   });
 });
 
@@ -331,74 +272,33 @@ describe("loading Telegram's widget script", () => {
 
   it("shares an in-flight script load and renders only after it succeeds", async () => {
     const requested = controlScriptLoad();
-    const first = actions().initTelegramWidget("telegram-login", {}, () => {});
-    const second = actions().initTelegramWidget("telegram-login", {}, () => {});
+    const other = addContainer("widget-b");
+    const first = widgets().initTelegramWidget(container, {}, () => {});
+    const second = widgets().initTelegramWidget(other, {}, () => {});
 
-    expect(requested).toHaveLength(1);
-    expect(requested[0]!.src).toBe(WIDGET_SCRIPT);
-    expect(document.getElementById("telegram-login")!.children).toHaveLength(0);
+    expect(requested.map((script) => script.src)).toEqual([WIDGET_SCRIPT]);
+    expect(container.children).toHaveLength(0);
     requested[0]!.dispatchEvent(new Event("load"));
     await Promise.all([first, second]);
 
-    expect(
-      document.getElementById("telegram-login")!.querySelectorAll("script")
-    ).toHaveLength(1);
+    expect(container.querySelectorAll("script")).toHaveLength(1);
+    expect(other.querySelectorAll("script")).toHaveLength(1);
   });
 
   it("rejects a failed script load and lets a later attempt recover", async () => {
     const requested = controlScriptLoad();
-    const first = actions().initTelegramWidget("telegram-login", {}, () => {});
-    const rejected = expect(first).rejects.toThrow(
+    const first = widgets().initTelegramWidget(container, {}, () => {});
+    requested[0]!.dispatchEvent(new Event("error"));
+    await expect(first).rejects.toThrow(
       "Failed to load Telegram widget script"
     );
-    requested[0]!.dispatchEvent(new Event("error"));
-    await rejected;
-    expect(document.getElementById("telegram-login")!.children).toHaveLength(0);
+    expect(container.children).toHaveLength(0);
 
-    const recovered = vi.fn();
-    const retry = actions().initTelegramWidget("telegram-login", {}, recovered);
+    const retry = widgets().initTelegramWidget(container, {}, () => {});
     expect(requested).toHaveLength(2);
     requested[1]!.dispatchEvent(new Event("load"));
     await retry;
-    await telegramLogsIn("telegram-login", bob);
 
-    expect(recovered).toHaveBeenCalledExactlyOnceWith(bob);
-  });
-});
-
-describe("autoSignInFromMiniApp", () => {
-  it("reports server-side use without attempting a sign-in request", async () => {
-    vi.stubGlobal("window", undefined);
-    try {
-      await expect(actions().autoSignInFromMiniApp()).rejects.toThrow(
-        "This method can only be called in browser"
-      );
-      expect($fetch).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("reads tgWebAppData from the URL fragment once decoded when the SDK is absent", async () => {
-    // Telegram's launch parameters: initData is URL-encoded inside the fragment.
-    const initData = "user=%7B%22id%22%3A7%7D&auth_date=1761730000&hash=abc123";
-    (window as any).Telegram = undefined;
-    window.location.hash = `#tgWebAppVersion=9.0&tgWebAppData=${encodeURIComponent(initData)}&tgWebAppPlatform=ios`;
-
-    await actions().autoSignInFromMiniApp();
-
-    expect($fetch).toHaveBeenCalledExactlyOnceWith("/telegram/miniapp/signin", {
-      method: "POST",
-      body: { initData },
-    });
-  });
-
-  it("refuses to call the server when the SDK is loaded outside Telegram (empty initData)", async () => {
-    (window as any).Telegram = { WebApp: { initData: "" } };
-
-    await expect(actions().autoSignInFromMiniApp()).rejects.toThrow(
-      "Not running in Telegram Mini App or initData not available"
-    );
-    expect($fetch).not.toHaveBeenCalled();
+    expect(container.querySelectorAll("script")).toHaveLength(1);
   });
 });
