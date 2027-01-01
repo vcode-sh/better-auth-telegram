@@ -17,7 +17,7 @@ Your bot can now create users. Tested with Better Auth 1.7.32; the supported ran
 
 - `jose` is now `^6.3.1`.
 - Tests and CI now cover both ends of the Better Auth range, 1.7.17 and 1.7.32. Two upstream changes are worth knowing:
-  - **MongoDB:** from Better Auth 1.7.21 the adapter creates the indexes declared in the schema, including unique `user.email` and the plugin's `user.telegramId`. Simultaneous first sign-ins on several servers now give one user there too. If an index can't be built, Better Auth logs why.
+  - **MongoDB:** from Better Auth 1.7.21 the adapter creates the indexes declared in the schema, including unique `user.email` and the plugin's `user.telegramId`. Once they are built, simultaneous first sign-ins on several servers give one user there too. If an index can't be built, Better Auth logs why.
   - **Edge runtimes without a global `AsyncLocalStorage`:** use Better Auth 1.7.27 or newer. Older versions could share request state, where the plugin keeps verified OIDC claims, between overlapping requests. Node.js, Bun, Deno and Cloudflare Workers are not affected.
 
 Thanks to [@fapspirit](https://github.com/fapspirit) for the proposal and [@smvrnn](https://github.com/smvrnn) for the first implementation.

@@ -5,6 +5,9 @@ inputs:
   node-version:
     description: Node.js version to install
     default: 24.x
+  better-auth:
+    description: Better Auth version to install instead of the locked one
+    default: ""
 
 runs:
   using: composite
@@ -13,5 +16,11 @@ runs:
       with:
         node-version: ${{ inputs.node-version }}
         cache: npm
-    - run: npm ci --no-audit --no-fund
+    - if: ${{ !inputs.better-auth }}
+      run: npm ci --no-audit --no-fund
       shell: bash
+    - if: inputs.better-auth
+      run: scripts/use-better-auth.sh "$BETTER_AUTH_VERSION"
+      shell: bash
+      env:
+        BETTER_AUTH_VERSION: ${{ inputs.better-auth }}
