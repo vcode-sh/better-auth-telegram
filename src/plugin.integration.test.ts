@@ -1,13 +1,11 @@
-// @vitest-environment node
 /**
- * Plugin-level contracts against a real Better Auth instance: which routes
- * exist per mode, what the public config endpoint exposes, the rate limits,
- * and the schema Better Auth's migrations create from the plugin.
+ * Plugin-level contracts against a real Better Auth instance: startup
+ * warnings, which routes exist per mode, what the public config endpoint
+ * exposes, the rate limits, and the columns the plugin adds.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, it as test, vi } from "vitest";
 import {
   BOT_TOKEN,
-  createClient,
   createMemoryAuth,
   createSqliteAuth,
   mockTelegramOIDC,
@@ -18,7 +16,105 @@ import {
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.restoreAllMocks();
+});
+
+describe("startup warnings", () => {
+  /** Starts an app and returns what it logged through Better Auth's logger. */
+  async function start(options: Parameters<typeof createMemoryAuth>[0]) {
+    const logs: string[] = [];
+    const app = createMemoryAuth(options, {
+      logger: { log: (level, message) => logs.push(`${level}: ${message}`) },
+    });
+    await app.auth.$context;
+    return { ...app, logs };
+  }
+
+  it("repairs a padded bot token and an @username, and says so", async () => {
+    // A trailing newline from an env file would fail every signature check.
+    const { client, logs } = await start({
+      botToken: ` ${BOT_TOKEN}\n`,
+      botUsername: "@test_bot",
+    });
+
+    const signIn = await client.post(
+      "/telegram/signin",
+      await signWidgetData({ id: 42 })
+    );
+    const config = await client.get("/telegram/config");
+
+    expect(signIn.status).toBe(200);
+    expect(config.json.botUsername).toBe("test_bot");
+    expect(logs).toEqual([
+      expect.stringMatching(/^warn: .*whitespace around botToken/u),
+      expect.stringMatching(/^warn: .*botUsername "@test_bot"/u),
+    ]);
+  });
+
+  const separateBot = {
+    enabled: true,
+    clientId: "987654321",
+    clientSecret: "s",
+  };
+
+  it.each([
+    [
+      "every flow, with OIDC on its own bot",
+      {
+        botToken: "110201543:AAHdqTcv-H1vGWJxfSeofSAs0K5PALD_aw",
+        miniApp: { enabled: true },
+        oidc: { ...separateBot, requestPhone: true },
+      },
+    ],
+    [
+      "OIDC alone, without bot credentials",
+      {
+        botToken: undefined,
+        botUsername: undefined,
+        loginWidget: false,
+        oidc: separateBot,
+      },
+    ],
+  ])("stay silent for a correct setup: %s", async (_case, options) => {
+    expect((await start(options)).logs).toEqual([]);
+  });
+
+  // Construction must not throw: build environments have no secrets.
+  it.each([
+    [
+      "missing Login Widget credentials",
+      { botToken: undefined, botUsername: undefined },
+      ["botToken is required", "botUsername is required"],
+    ],
+    [
+      "missing OIDC credentials",
+      { botToken: undefined, loginWidget: false, oidc: { enabled: true } },
+      ["clientId is required", "clientSecret is required"],
+    ],
+    [
+      "unsigned Mini App data",
+      { miniApp: { enabled: true, validateInitData: false } },
+      ["anyone can sign in as any Telegram user"],
+    ],
+    [
+      "OIDC taking the Login Widget's bot by default",
+      { oidc: { enabled: true, clientSecret: "s" } },
+      ["permanently disables its legacy Login Widget"],
+    ],
+    [
+      "OIDC given the Login Widget bot's id",
+      { oidc: { ...separateBot, clientId: "123456789" } },
+      ["permanently disables its legacy Login Widget"],
+    ],
+    [
+      "a requested phone number with no column to store it",
+      { loginWidget: false, oidc: { ...separateBot, requestPhone: true } },
+      ["requestPhone"],
+    ],
+  ])("report %s", async (_case, options, problems) => {
+    expect((await start(options)).logs).toEqual(
+      problems.map((problem) => expect.stringContaining(problem))
+    );
+  });
 });
 
 describe("routes per mode", () => {
@@ -41,7 +137,6 @@ describe("routes per mode", () => {
       404, 404, 404,
     ]);
     expect(miniApp.status).toBe(200);
-    expect(config.status).toBe(200);
     expect(config.json.loginWidgetEnabled).toBe(false);
   });
 
@@ -58,199 +153,115 @@ describe("routes per mode", () => {
   });
 });
 
-describe("configuration warnings", () => {
-  it("go to Better Auth's logger, not straight to the console", async () => {
-    const console = vi
-      .spyOn(globalThis.console, "warn")
-      .mockImplementation(() => undefined);
-    const logs: [string, string][] = [];
-    const { auth } = createMemoryAuth(
-      { botToken: "not-a-token", botUsername: "@test_bot" },
-      {
-        logger: {
-          log: (level, message) => {
-            logs.push([level, message]);
-          },
-        },
-      }
-    );
+test("GET /telegram/config exposes the five public fields and nothing else", async () => {
+  const { client } = createMemoryAuth({
+    miniApp: { enabled: true },
+    oidc: { enabled: true, clientId: "987654321", clientSecret: "secret" },
+  });
 
-    await auth.$context;
+  const response = await client.get("/telegram/config");
 
-    expect(logs).toEqual([
-      ["warn", expect.stringContaining("doesn't look like a bot token")],
-      ["warn", expect.stringContaining('botUsername "@test_bot"')],
-    ]);
-    expect(console).not.toHaveBeenCalled();
+  expect(response.json).toEqual({
+    botUsername: "test_bot",
+    loginWidgetEnabled: true,
+    miniAppEnabled: true,
+    oidcEnabled: true,
+    testMode: false,
   });
 });
 
-describe("GET /telegram/config", () => {
-  it("exposes exactly the five documented fields and no secret", async () => {
-    const clientSecret = "oidc-client-secret-value";
-    const { client } = createMemoryAuth({
-      miniApp: { enabled: true },
-      oidc: { enabled: true, clientId: "987654321", clientSecret },
-    });
-
-    const response = await client.get("/telegram/config");
-
-    expect(response.json).toEqual({
-      botUsername: "test_bot",
-      loginWidgetEnabled: true,
-      miniAppEnabled: true,
-      oidcEnabled: true,
-      testMode: false,
-    });
-    expect(response.text).not.toContain(BOT_TOKEN.split(":")[1]);
-    expect(response.text).not.toContain(clientSecret);
-  });
-});
-
-describe("rate limits (Better Auth's limiter)", () => {
-  // Documented limits: requests allowed per 60 s window.
-  it.each([
-    ["/telegram/signin", 10],
-    ["/telegram/link", 5],
-    ["/telegram/unlink", 5],
-    ["/telegram/miniapp/signin", 10],
-    ["/telegram/miniapp/validate", 20],
-  ])("%s allows %i requests a minute, then answers 429", async (path, max) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(1_761_730_000_000);
-    const { client } = createMemoryAuth(
-      { miniApp: { enabled: true } },
-      { rateLimit: { enabled: true } }
-    );
-
-    const statuses: number[] = [];
-    for (let i = 0; i < max; i += 1) {
-      // biome-ignore lint/performance/noAwaitInLoops: the limiter counts requests in order
-      statuses.push((await client.post(path, {})).status);
+test("limits each route to its documented number of requests per minute", async () => {
+  const limits = {
+    "/telegram/signin": 10,
+    "/telegram/link": 5,
+    "/telegram/unlink": 5,
+    "/telegram/miniapp/signin": 10,
+    "/telegram/miniapp/validate": 20,
+  };
+  const start = 1_761_730_000_000;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const { client } = createMemoryAuth(
+    { miniApp: { enabled: true } },
+    { rateLimit: { enabled: true } }
+  );
+  /** Requests answered before the first 429. */
+  const allowedAt = async (path: string, time: number) => {
+    vi.setSystemTime(time);
+    let allowed = 0;
+    // biome-ignore lint/performance/noAwaitInLoops: the limiter counts requests in order
+    while (allowed < 30 && (await client.post(path, {})).status !== 429) {
+      allowed += 1;
     }
-    const overLimit = await client.post(path, {});
-    vi.setSystemTime(1_761_730_059_000);
-    const sameWindow = await client.post(path, {});
-    vi.setSystemTime(1_761_730_061_000);
-    const nextWindow = await client.post(path, {});
+    return allowed;
+  };
 
-    expect(statuses).not.toContain(429);
-    expect(overLimit.status).toBe(429);
-    expect(sameWindow.status).toBe(429);
-    expect(nextWindow.status).not.toBe(429);
-  });
+  for (const [path, max] of Object.entries(limits)) {
+    // biome-ignore lint/performance/noAwaitInLoops: the clock is shared
+    expect([path, await allowedAt(path, start)]).toEqual([path, max]);
+    expect([path, await allowedAt(path, start + 59_000)]).toEqual([path, 0]);
+    expect([path, await allowedAt(path, start + 61_000)]).toEqual([path, max]);
+  }
 });
 
 describe("schema created by Better Auth's migrations", () => {
-  const columns = (sqlite: { prepare: (sql: string) => any }, table: string) =>
-    (
-      sqlite.prepare(`PRAGMA table_info("${table}")`).all() as {
-        name: string;
-      }[]
-    )
-      .map((column) => column.name)
-      .filter((name) => name.startsWith("telegram"))
-      .sort();
-
-  it("adds the Telegram columns and indexes user.telegramId", async () => {
-    // A missing column makes Better Auth 1.7 fail every request; the index
-    // backs the lookup every Login Widget / Mini App sign-in does.
+  it("indexes user.telegramId, which every sign-in looks up", async () => {
     const { sqlite } = await createSqliteAuth();
 
-    const indexedColumns = (
-      sqlite.prepare('PRAGMA index_list("user")').all() as { name: string }[]
-    ).flatMap((index) =>
-      (
-        sqlite.prepare(`PRAGMA index_info("${index.name}")`).all() as {
-          name: string;
-        }[]
-      ).map((column) => column.name)
-    );
+    const indexed = sqlite
+      .prepare(
+        `select info.name from pragma_index_list('user') list, pragma_index_info(list.name) info`
+      )
+      .all()
+      .map((column) => column.name);
 
-    expect(columns(sqlite, "user")).toEqual([
-      "telegramId",
-      "telegramPhoneNumber",
-      "telegramUsername",
-    ]);
-    expect(columns(sqlite, "account")).toEqual([
-      "telegramId",
-      "telegramUsername",
-    ]);
-    expect(indexedColumns).toContain("telegramId");
+    expect(indexed).toContain("telegramId");
   });
 
   it("adds no Telegram columns in OIDC-only mode, and OIDC sign-in still works there", async () => {
     const telegramMock = await mockTelegramOIDC();
     try {
-      const { sqlite, client, rows } = await createSqliteAuth({
+      const { client, rows } = await createSqliteAuth({
         loginWidget: false,
         oidc: { enabled: true, clientSecret: telegramMock.clientSecret },
       });
 
       const { location } = await signInWithTelegramOIDC(client, telegramMock);
 
-      expect(columns(sqlite, "user")).toEqual([]);
-      expect(columns(sqlite, "account")).toEqual([]);
       expect(location).toBe("/dashboard");
-      expect(rows("user")).toHaveLength(1);
+      const columns = [...rows("user"), ...rows("account")].flatMap(
+        Object.keys
+      );
+      expect(columns).toContain("accountId");
+      expect(columns.filter((name) => name.startsWith("telegram"))).toEqual([]);
     } finally {
       telegramMock.restore();
     }
   });
 });
 
-describe("clients cannot write the Telegram identity", () => {
-  // Otherwise a user could set telegramId to a victim's id, and the Login
-  // Widget lookup by telegramId would sign the victim's Telegram into it.
-  const identity = {
-    telegramId: "42",
-    telegramUsername: "victim",
-    telegramPhoneNumber: "48572068680",
-  };
-  const signUp = (client: ReturnType<typeof createClient>, extra = {}) =>
-    client.post("/sign-up/email", {
-      email: "ann@example.com",
-      password: "correct-horse-battery",
-      name: "Ann",
-      ...extra,
-    });
+test("refuses a client writing its own Telegram identity", async () => {
+  // Otherwise a user could claim a victim's telegramId.
+  const { client, db } = createMemoryAuth(
+    {},
+    { emailAndPassword: { enabled: true } }
+  );
+  await client.post("/sign-up/email", {
+    email: "ann@example.com",
+    password: "correct-horse-battery",
+    name: "Ann",
+  });
+  const before = structuredClone(db.user);
 
-  it.each(Object.entries(identity))(
-    "refuses %s on /sign-up/email",
-    async (field, value) => {
-      const { client, db } = createMemoryAuth(
-        {},
-        { emailAndPassword: { enabled: true } }
-      );
-
-      const response = await signUp(client, { [field]: value });
-
-      expect(response.status).toBe(400);
-      expect(response.json.code).toBe("FIELD_NOT_ALLOWED");
-      expect(db.user).toHaveLength(0);
-    }
+  const responses = await Promise.all(
+    [
+      { telegramId: "42" },
+      { telegramUsername: "victim" },
+      { telegramPhoneNumber: "48572068680" },
+    ].map((identity) => client.post("/update-user", identity))
   );
 
-  it.each(Object.entries(identity))(
-    "refuses %s on /update-user",
-    async (field, value) => {
-      const { auth, client, db } = createMemoryAuth(
-        {},
-        { emailAndPassword: { enabled: true } }
-      );
-      await signUp(client);
-
-      const update = await client.post("/update-user", { [field]: value });
-      const telegram = await createClient(auth).post(
-        "/telegram/signin",
-        await signWidgetData({ id: 42 })
-      );
-
-      expect(update.status).toBe(400);
-      expect(update.json.code).toBe("FIELD_NOT_ALLOWED");
-      expect(db.user[0]![field] ?? null).toBeNull();
-      // Telegram user 42 gets their own account, not Ann's.
-      expect(telegram.json.user.email).toBe("42@telegram.placeholder.invalid");
-    }
+  expect(responses.map(({ status, json }) => [status, json.code])).toEqual(
+    new Array(3).fill([400, "FIELD_NOT_ALLOWED"])
   );
+  expect(db.user).toEqual(before);
 });

@@ -20,7 +20,7 @@ Supporting modules:
 - **`src/telegram-session.ts`** -- Creates sessions and renews cookies for Login Widget and Mini App flows.
 - **`src/telegram-identity.ts`** -- Installs database hooks. `telegram-identity-state.ts` holds verified request claims; `telegram-identity-sync.ts` copies and reconciles linked identities; `telegram-identity-session.ts` refreshes OIDC session cookies; `telegram-profile.ts` applies mapped profile updates; `telegram-placeholder.ts` reserves placeholder emails and chooses collision-safe OIDC placeholders.
 - **`src/testing/harness.ts`** -- Stable test-fixture imports. Implementations live in `testing/auth.ts` (memory/SQLite Better Auth), `http-client.ts` (cookie-aware requests), `signed-data.ts` (Widget/Mini App fixtures), `oidc-server.ts` (fake Telegram), `oidc-flow.ts` (sign-in helpers) and `constants.ts` (independent fixture constants).
-- **`src/testing/adapters.ts`** -- Real PostgreSQL/MySQL (Kysely), Drizzle, Prisma and MongoDB fixtures for `*.adapter.test.ts`; each lane requires its `BAT_TEST_*_URL`.
+- **`src/testing/adapters.ts`** -- Real PostgreSQL/MySQL (Kysely), Drizzle, Prisma and MongoDB fixtures for `*.adapter.test.ts`; `scripts/test-adapters.sh` starts the databases and sets each lane's `BAT_TEST_*_URL`.
 - **`src/types.ts` and `src/constants.ts`** -- Public server types, defaults, provider IDs and OIDC endpoints. Client types live in `client-types.ts`; widget options live in `client-widget.ts`.
 
 ### Server Endpoints
@@ -41,7 +41,6 @@ Schema conditionally extends `user` table with `telegramId`, `telegramUsername`,
 ## Code Style
 
 - **Biome** via ultracite (`biome.jsonc` extends `ultracite/biome/core` and `ultracite/biome/vitest`; `examples/` and `test/` are excluded)
-- **lint-staged** runs `ultracite fix` on pre-commit
 - Relaxed rules: `noNonNullAssertion`, `noExplicitAny`, `useNamingConvention`, `noMagicNumbers` all off
 - ES modules, `verbatimModuleSyntax`, strict null checks, `noUncheckedIndexedAccess`
 
@@ -49,13 +48,13 @@ Schema conditionally extends `user` table with `telegramId`, `telegramUsername`,
 
 For test authoring, review, pruning or verification decisions, use `/testing-patterns` ([shared instructions](.claude/skills/testing-patterns/SKILL.md)).
 
-- **Vitest** with `happy-dom` environment; `*.integration.test.ts` run in `node` against a real Better Auth instance (see `src/testing/harness.ts`). Prefer those over mocking Better Auth: mock-only tests passed while OIDC was broken on 1.7.
-- Tests co-located in `src/` (`*.test.ts`). OIDC integration suites separate sign-in, protocol, identity, profile, claims and linking; Widget, Mini App and mapper suites cover their corresponding flows.
+- **Vitest** in `node`, against a real Better Auth instance (see `src/testing/harness.ts`); only `client.test.ts` selects `happy-dom`. Prefer those over mocking Better Auth: mock-only tests passed while OIDC was broken on 1.7.
+- Tests co-located in `src/` (`*.test.ts`). OIDC integration suites separate sign-in, protocol, identity, profile, linking and revocation. `widget.integration.test.ts` also holds the sign-up rules shared by the Widget, Mini App and bot. A new test must catch a bug no other test catches.
 - `npm run test:types` compiles `test-d/consumer.ts` against the built `dist/` (run `npm run build` first)
-- `*.adapter.test.ts` (the adapter lane) is excluded from `npm test`; CI runs it in the `adapters` job with service containers. Concurrency and driver typing (PostgreSQL integer ids) only show up there: SQLite serializes every query.
+- `*.adapter.test.ts` (the adapter lane) is excluded from `npm test`; CI runs one job per database. Concurrency and driver typing (PostgreSQL integer ids) only show up there: SQLite serializes every query.
 - Better Auth disables its origin checks under `NODE_ENV=test`; tests of CSRF behavior set `advanced.disableOriginCheck: false`.
 - Coverage: v8 provider, thresholds -- 90% lines/statements/branches, 80% functions
-- `vitest.setup.ts` suppresses happy-dom DOMException warnings for script loading
+- `npm run test:docs` type-checks every TypeScript sample in README.md and `docs/` (except the API reference) against `dist/`; `test-d/docs/app` stands in for the app files they import
 
 ## Commands
 
@@ -63,12 +62,13 @@ For test authoring, review, pruning or verification decisions, use `/testing-pat
 npm run build          # tsdown (ESM + CJS + .d.ts, publint + attw)
 npm run dev            # tsdown --watch
 npm run test:types     # type-check a consumer of dist/
+npm run test:docs      # build first; type-check documentation samples
 npm run test:package   # build first; install and verify the release tarball
 npm run type-check     # tsc --noEmit
 npm run test           # vitest run
 npm run test:watch     # vitest (watch mode)
 npm run test:coverage  # vitest run --coverage
-npm run test:adapters  # real databases; needs BAT_TEST_POSTGRES_URL / _MYSQL_URL / _MONGODB_URL (see vitest.adapters.config.ts)
+npm run test:adapters  # real databases in throwaway Docker containers; add postgres, mysql or mongodb to run one
 npm run lint           # ultracite check
 npm run lint:fix       # ultracite fix
 ```

@@ -188,11 +188,12 @@ export const membersOnly = telegram({
     clientId: process.env.TELEGRAM_OIDC_CLIENT_ID,
     clientSecret: process.env.TELEGRAM_OIDC_CLIENT_SECRET,
     mapOIDCProfileToUser: async (claims) => {
-      const member = await findMemberByTelegramId(claims.id);
+      // No id: the bot signs with EdDSA or ES256K, or `profile` is turned off.
+      const member = claims.id && (await findMemberByTelegramId(claims.id));
       if (!member) {
         throw new APIError("FORBIDDEN", { message: "NOT_A_MEMBER" });
       }
-      return { name: member.name };
+      return { name: member.user_name };
     },
   },
 });

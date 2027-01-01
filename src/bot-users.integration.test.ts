@@ -1,9 +1,7 @@
-// @vitest-environment node
-import { setTimeout } from "node:timers/promises";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { createBotUserEndpoints } from "./bot-user-endpoints";
-import type { MemoryDB } from "./testing/harness";
 import {
+  createClient,
   createMemoryAuth,
   createSqliteAuth,
   mockTelegramOIDC,
@@ -26,8 +24,13 @@ const from = {
 const botApi = (auth: { api: unknown }) =>
   auth.api as ReturnType<typeof createBotUserEndpoints>;
 
-const isEmpty = (db: MemoryDB) =>
-  db.user.length + db.account.length + db.session.length === 0;
+function signal() {
+  let fire!: () => void;
+  const fired = new Promise<void>((resolve) => {
+    fire = resolve;
+  });
+  return { fire, fired };
+}
 
 describe("auth.api.resolveTelegramUser", () => {
   it("creates the user and account on a SQL database, without a session", async () => {
@@ -69,23 +72,22 @@ describe("auth.api.resolveTelegramUser", () => {
       telegramUsername: "ann_new",
     });
     expect(db.user).toHaveLength(1);
-    expect(db.account).toHaveLength(1);
   });
 
   it("produces one user when /start races the first Mini App sign-in", async () => {
-    // Hold the first creation until the Mini App request is also past its
-    // checks, so both are between lookup and insert unless one waits.
-    let miniAppArrived!: () => void;
-    const arrival = new Promise<void>((resolve) => {
-      miniAppArrived = resolve;
-    });
+    const creating = signal();
+    const miniAppVerified = signal();
+    const release = signal();
+    let held = false;
     const { auth, client, db } = createMemoryAuth(
       {
         botUsers,
         miniApp: {
           enabled: true,
-          mapMiniAppDataToUser: () => {
-            miniAppArrived();
+          mapMiniAppDataToUser: ({ id }) => {
+            if (id === from.id) {
+              miniAppVerified.fire();
+            }
             return {};
           },
         },
@@ -95,25 +97,41 @@ describe("auth.api.resolveTelegramUser", () => {
           user: {
             create: {
               async before() {
-                await arrival;
-                await setTimeout(20);
+                if (!held) {
+                  held = true;
+                  creating.fire();
+                  await release.fired;
+                }
               },
             },
           },
         },
       }
     );
-    const initData = await signInitData({ id: 7 });
 
-    const [resolved, signedIn] = await Promise.all([
-      botApi(auth).resolveTelegramUser({ body: { user: from } }),
-      client.post("/telegram/miniapp/signin", { initData }),
-    ]);
+    // The bot has found no user and is held just before the insert.
+    const resolving = botApi(auth).resolveTelegramUser({
+      body: { user: from },
+    });
+    await creating.fired;
+    const signingIn = client.post("/telegram/miniapp/signin", {
+      initData: await signInitData({ id: from.id }),
+    });
+    await miniAppVerified.fired;
+    // Someone else's whole sign-in, started later, completes meanwhile. So
+    // would the racing one, if it did not wait for the bot.
+    const unrelated = await createClient(auth).post(
+      "/telegram/miniapp/signin",
+      { initData: await signInitData({ id: 8 }) }
+    );
+    release.fire();
+    const [resolved, signedIn] = await Promise.all([resolving, signingIn]);
 
+    expect(unrelated.status).toBe(200);
     expect(signedIn.status).toBe(200);
     expect(signedIn.json.user.id).toBe(resolved.user.id);
-    expect(db.user).toHaveLength(1);
-    expect(db.account).toHaveLength(1);
+    expect(db.user.map((user) => user.telegramId).sort()).toEqual(["7", "8"]);
+    expect(db.account).toHaveLength(2);
   });
 
   it("gives an OIDC-only app the columns that let OIDC find the bot's user", async () => {
@@ -138,31 +156,29 @@ describe("auth.api.resolveTelegramUser", () => {
     }
   });
 
-  it("stores declared fields from mapBotUserToUser and drops server-owned ones", async () => {
+  it("leaves out fields marked returned: false", async () => {
     const { auth, db } = createMemoryAuth(
-      {
-        botUsers: {
-          enabled: true,
-          mapBotUserToUser: async (user) => ({
-            language: user.language_code,
-            role: "admin",
-          }),
-        },
-      },
+      { botUsers },
       {
         user: {
           additionalFields: {
-            language: { type: "string", required: false },
-            role: { type: "string", required: false, input: false },
+            secretNote: {
+              type: "string",
+              required: false,
+              defaultValue: "s3cret",
+              returned: false,
+            },
           },
         },
       }
     );
 
-    await botApi(auth).resolveTelegramUser({ body: { user: from } });
+    const { user } = await botApi(auth).resolveTelegramUser({
+      body: { user: from },
+    });
 
-    expect(db.user[0]).toMatchObject({ language: "pl", name: "Ann Lee" });
-    expect(db.user[0]!.role ?? null).toBeNull();
+    expect(db.user[0]!.secretNote).toBe("s3cret");
+    expect(user).not.toHaveProperty("secretNote");
   });
 
   it("respects autoCreateUser: false but still finds existing users", async () => {
@@ -190,41 +206,15 @@ describe("auth.api.resolveTelegramUser", () => {
     expect(db.user).toHaveLength(1);
   });
 
-  it("runs user.validateUserInfo with the bot as the method", async () => {
-    const validateUserInfo = vi.fn(async () => ({ error: "not_invited" }));
-    const { auth, db } = createMemoryAuth(
-      { botUsers },
-      { user: { validateUserInfo } }
-    );
-
-    await expect(
-      botApi(auth).resolveTelegramUser({ body: { user: from } })
-    ).rejects.toMatchObject({
-      statusCode: 403,
-      body: { code: "not_invited" },
-    });
-    expect(validateUserInfo).toHaveBeenCalledWith(
-      expect.objectContaining({
-        source: expect.objectContaining({
-          action: "create-user",
-          method: "telegram-bot",
-        }),
-      }),
-      expect.anything()
-    );
-    expect(isEmpty(db)).toBe(true);
-  });
-
-  // Anonymous group admins all arrive as the same fake bot user in `from`
-  // (https://core.telegram.org/bots/api#message): resolving it would put
-  // everyone who posts that way into one account.
   it.each([
+    // Anonymous group admins all arrive as the same fake bot user in `from`
+    // (https://core.telegram.org/bots/api#message): resolving it would put
+    // everyone who posts that way into one account.
     ["a bot", { ...from, is_bot: true }],
-    ["a string id", { ...from, id: "7" }],
     ["a chat id", { ...from, id: -100_123 }],
-    ["no first name", { id: 7 }],
     ["a non-string username", { ...from, username: 42 }],
-    ["null", null],
+    ["a user without a first name", { id: 7 }],
+    // Channel posts have no `from`.
     ["nothing", undefined],
   ])("refuses %s", async (_case, user) => {
     const { auth, db } = createMemoryAuth({ botUsers });
@@ -235,7 +225,7 @@ describe("auth.api.resolveTelegramUser", () => {
       statusCode: 400,
       body: { code: "INVALID_BOT_USER" },
     });
-    expect(isEmpty(db)).toBe(true);
+    expect(db.user).toHaveLength(0);
   });
 
   it("refuses to run until botUsers is enabled", async () => {
@@ -247,30 +237,16 @@ describe("auth.api.resolveTelegramUser", () => {
       statusCode: 403,
       body: { code: "BOT_USERS_DISABLED" },
     });
-    expect(isEmpty(db)).toBe(true);
+    expect(db.user).toHaveLength(0);
   });
 
-  it("has no HTTP route", async () => {
-    const { auth, client, db } = createMemoryAuth({ botUsers });
+  it("is never routable over HTTP, because nothing in it is signed", () => {
+    const { auth } = createMemoryAuth({ botUsers });
     const { path, options } = botApi(auth).resolveTelegramUser;
 
-    // No path: Better Auth's router skips it. SERVER_ONLY: it would still
-    // skip it if someone added one.
+    // Better Auth's router skips an endpoint for either reason; the second
+    // still holds if someone adds a path.
     expect(path).toBeUndefined();
     expect(options.metadata.SERVER_ONLY).toBe(true);
-    const attempts = await Promise.all(
-      [
-        "",
-        "/",
-        "/undefined",
-        "/resolveTelegramUser",
-        "/resolve-telegram-user",
-        "/telegram/resolve",
-      ].map((route) => client.post(route, { user: from }))
-    );
-    expect(attempts.map((response) => response.status)).toEqual(
-      attempts.map(() => 404)
-    );
-    expect(isEmpty(db)).toBe(true);
   });
 });

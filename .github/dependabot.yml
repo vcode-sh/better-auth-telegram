@@ -9,15 +9,24 @@ updates:
     labels:
       - dependencies
     ignore:
-      # Peer dependencies: upgrades change the supported range and need a
-      # deliberate compatibility review, not an automatic dev bump.
+      # Patches keep the tested version current. A new minor changes the
+      # supported peer range and needs a deliberate compatibility review.
       - dependency-name: "better-auth"
+        update-types:
+          [ "version-update:semver-minor", "version-update:semver-major" ]
       - dependency-name: "@better-auth/*"
+        update-types:
+          [ "version-update:semver-minor", "version-update:semver-major" ]
       - dependency-name: "auth"
+        update-types:
+          [ "version-update:semver-minor", "version-update:semver-major" ]
       # Types must match the minimum supported Node.js (engines.node).
       - dependency-name: "@types/node"
         update-types: [ "version-update:semver-major" ]
     groups:
+      # These packages only work together at one version.
+      better-auth:
+        patterns: [ "better-auth", "@better-auth/*", "auth" ]
       dev-dependencies:
         dependency-type: development
         update-types:

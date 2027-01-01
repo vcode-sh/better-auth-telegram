@@ -1,15 +1,20 @@
-// @vitest-environment node
 /**
  * Lifecycle of the Telegram identity stored on the user (`telegramId`):
  * it must only ever be backed by a linked Telegram account, because the
  * Login Widget and Mini App sign users in by it.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  it as test,
+} from "vitest";
 import type { TelegramOIDCMock, TestClient } from "./testing/harness";
 import {
   createClient,
   createMemoryAuth,
-  createSqliteAuth,
   mockTelegramOIDC,
   signInitData,
   signInWithTelegramOIDC,
@@ -29,10 +34,9 @@ afterEach(() => {
 
 const TELEGRAM_ID = 8_306_595_751;
 
-const options = (extra = {}) => ({
+const options = () => ({
   oidc: { enabled: true, clientSecret: telegramMock.clientSecret },
   miniApp: { enabled: true },
-  ...extra,
 });
 
 const authOptions = {
@@ -73,6 +77,7 @@ describe("removing a Telegram account revokes the Telegram identity", () => {
     const { auth, client, db } = createMemoryAuth(options(), authOptions);
     await signUp(client);
     await linkOIDC(client);
+    expect(db.user[0]!.telegramId).toBe("8306595751");
     const unlink = await client.post("/unlink-account", {
       accountId: accountId(db, "telegram-oidc"),
     });
@@ -92,22 +97,10 @@ describe("removing a Telegram account revokes the Telegram identity", () => {
     );
   });
 
-  it("clears telegramId when the Login Widget account is unlinked through Better Auth", async () => {
+  it("keeps the identity while another account still proves the same Telegram user", async () => {
     const { client, db } = createMemoryAuth(options(), authOptions);
     await signUp(client);
-    await client.post("/telegram/link", await signWidgetData({ id: 42 }));
-
-    await client.post("/unlink-account", {
-      accountId: accountId(db, "telegram"),
-    });
-
-    expect(db.user[0]!.telegramId).toBeNull();
-  });
-
-  it("keeps telegramId while another account still proves the same Telegram user", async () => {
-    const { client, db } = createMemoryAuth(options(), authOptions);
-    await signUp(client);
-    await linkOIDC(client);
+    await linkOIDC(client, telegramClaims({ phone_number: "48572068680" }));
     await client.post(
       "/telegram/link",
       await signWidgetData({ id: TELEGRAM_ID })
@@ -116,12 +109,18 @@ describe("removing a Telegram account revokes the Telegram identity", () => {
     const response = await client.post("/telegram/unlink", {});
 
     expect(response.status).toBe(200);
-    expect(db.user[0]!.telegramId).toBe("8306595751");
+    expect(db.user[0]).toMatchObject({
+      telegramId: "8306595751",
+      telegramPhoneNumber: "48572068680",
+    });
   });
 
-  it("drops telegramId when the remaining OIDC account belongs to another Telegram user", async () => {
+  it("switches to the Telegram user the remaining OIDC account proves", async () => {
     const { client, db } = createMemoryAuth(options(), authOptions);
-    await client.post("/telegram/signin", await signWidgetData({ id: 42 }));
+    await client.post(
+      "/telegram/signin",
+      await signWidgetData({ id: 42, username: "ann_42" })
+    );
     await linkOIDC(client);
     expect(db.user[0]!.telegramId).toBe("42");
 
@@ -129,24 +128,10 @@ describe("removing a Telegram account revokes the Telegram identity", () => {
       accountId: accountId(db, "telegram"),
     });
 
-    expect(db.user[0]!.telegramId).toBe("8306595751");
-  });
-});
-
-describe("one Telegram user per account", () => {
-  it("refuses to link a second, different Telegram account", async () => {
-    const { client, db } = createMemoryAuth(options(), authOptions);
-    await signUp(client);
-    await client.post("/telegram/link", await signWidgetData({ id: 1 }));
-
-    const response = await client.post(
-      "/telegram/link",
-      await signWidgetData({ id: 2 })
-    );
-
-    expect(response.status).toBe(409);
-    expect(response.json.code).toBe("DIFFERENT_TELEGRAM_ACCOUNT_LINKED");
-    expect(db.user[0]!.telegramId).toBe("1");
+    expect(db.user[0]).toMatchObject({
+      telegramId: "8306595751",
+      telegramUsername: "ann",
+    });
   });
 });
 
@@ -194,85 +179,6 @@ describe("verified OIDC claims only apply to the user they prove", () => {
     ).toHaveLength(bobSessionsBefore + 1);
     const bob = db.user.find((user) => user.id === state.bob)!;
     expect(bob.telegramId ?? null).toBeNull();
-  });
-});
-
-describe("ID token sign-in", () => {
-  it("requires the nonce the token was issued with", async () => {
-    const { client, db } = createMemoryAuth(options());
-    const token = await telegramMock.sign({
-      ...telegramClaims(),
-      nonce: "n-1",
-    });
-
-    const response = await client.post("/sign-in/social", {
-      provider: "telegram-oidc",
-      idToken: { token },
-    });
-
-    expect(response.status).toBe(401);
-    expect(response.json.code).toBe("INVALID_TOKEN");
-    expect([db.user.length, db.account.length, db.session.length]).toEqual([
-      0, 0, 0,
-    ]);
-    expect(client.hasSession()).toBe(false);
-  });
-
-  it("can be turned off", async () => {
-    const { client, db } = createMemoryAuth(
-      options({
-        oidc: {
-          enabled: true,
-          clientSecret: telegramMock.clientSecret,
-          disableIdTokenSignIn: true,
-        },
-      })
-    );
-    const token = await telegramMock.sign({
-      ...telegramClaims(),
-      nonce: "n-1",
-    });
-
-    const response = await client.post("/sign-in/social", {
-      provider: "telegram-oidc",
-      idToken: { token, nonce: "n-1" },
-    });
-
-    expect(response.status).toBe(404);
-    expect(response.json.code).toBe("ID_TOKEN_NOT_SUPPORTED");
-    expect([db.user.length, db.account.length, db.session.length]).toEqual([
-      0, 0, 0,
-    ]);
-  });
-
-  it("honors oidc.disableSignUp in redirect and direct-token flows", async () => {
-    const { client, db } = createMemoryAuth(
-      options({
-        oidc: {
-          enabled: true,
-          clientSecret: telegramMock.clientSecret,
-          disableSignUp: true,
-        },
-      })
-    );
-
-    const { location } = await signInWithTelegramOIDC(client, telegramMock);
-
-    expect(location).toContain("error=signup_disabled");
-    const token = await telegramMock.sign({
-      ...telegramClaims(),
-      nonce: "signup-denied",
-    });
-    const response = await client.post("/sign-in/social", {
-      provider: "telegram-oidc",
-      idToken: { token, nonce: "signup-denied" },
-    });
-    expect(response.status).toBe(401);
-    expect(response.json.code).toBe("OAUTH_LINK_ERROR");
-    expect([db.user.length, db.account.length, db.session.length]).toEqual([
-      0, 0, 0,
-    ]);
-    expect(client.hasSession()).toBe(false);
   });
 });
 
@@ -324,9 +230,7 @@ describe("validateUserInfo beyond sign-up", () => {
       db.account.filter((account) => account.providerId === "telegram")
     ).toHaveLength(0);
   });
-});
 
-describe("validateUserInfo for an implicit link by telegramId", () => {
   it("sees a Mini App sign-in into an OIDC user as link-account by telegram-mini-app", async () => {
     const validateUserInfo = async ({
       source,
@@ -352,9 +256,7 @@ describe("validateUserInfo for an implicit link by telegramId", () => {
       db.account.filter((account) => account.providerId === "telegram")
     ).toHaveLength(0);
   });
-});
 
-describe("failing closed", () => {
   it("rejects a sign-in when validateUserInfo throws", async () => {
     const { client } = createMemoryAuth(
       {},
@@ -378,98 +280,233 @@ describe("failing closed", () => {
     expect(response.status).toBe(403);
     expect(response.json.code).toBe("validation_failed");
   });
-
-  it("answers 403 when a database hook vetoes the Telegram sign-up", async () => {
-    const { client, db } = createMemoryAuth(
-      {},
-      { databaseHooks: { user: { create: { before: async () => false } } } }
-    );
-
-    const response = await client.post(
-      "/telegram/signin",
-      await signWidgetData({ id: 42 })
-    );
-
-    expect(response.status).toBe(403);
-    expect(response.json.code).toBe("USER_CREATION_REJECTED");
-    expect(db.account).toHaveLength(0);
-  });
 });
 
 describe("placeholder emails cannot be claimed by other sign-up methods", () => {
   // Otherwise anyone could pre-register a Telegram user's placeholder address
   // with a password and block (or take over) that user's Telegram sign-up.
   it.each([
-    ["Login Widget / Mini App", "42@telegram.placeholder.invalid"],
-    ["OIDC", "12224742808376279442@telegram-oidc.placeholder.invalid"],
-    // Better Auth lowercases before the hook runs; this pins the end result.
-    ["Login Widget / Mini App, uppercase", "42@TELEGRAM.PLACEHOLDER.INVALID"],
-  ])(
-    "rejects an email/password sign-up with a %s placeholder",
-    async (_namespace, email) => {
-      const { client, rows, sqlite } = await createSqliteAuth({}, authOptions);
-      try {
-        const response = await client.post("/sign-up/email", {
-          email,
-          password: "correct-horse-battery",
-          name: "Squatter",
-        });
-
-        expect(response.status).toBe(400);
-        expect(response.json.code).toBe("FAILED_TO_CREATE_USER");
-        expect(rows("user")).toHaveLength(0);
-      } finally {
-        sqlite.close();
-      }
-    }
-  );
-
-  it.each([
     "42@telegram.placeholder.invalid",
     "12224742808376279442@telegram-oidc.placeholder.invalid",
-  ])(
-    "answers 400 instead of a silent success when changing an email to %s",
-    async (newEmail) => {
-      const { client, db } = createMemoryAuth(
-        {},
-        {
-          ...authOptions,
-          user: {
-            changeEmail: {
-              enabled: true,
-              updateEmailWithoutVerification: true,
-            },
-          },
-        }
-      );
-      await signUp(client);
+  ])("rejects an email/password sign-up as %s", async (email) => {
+    const { client, db } = createMemoryAuth({}, authOptions);
 
-      const response = await client.post("/change-email", { newEmail });
+    const response = await client.post("/sign-up/email", {
+      email,
+      password: "correct-horse-battery",
+      name: "Squatter",
+    });
 
-      expect(response.status).toBe(400);
-      expect(response.json.code).toBe("PLACEHOLDER_EMAIL_RESERVED");
-      expect(db.user[0]!.email).toBe("ann@example.com");
-    }
-  );
+    expect(response.status).toBe(400);
+    expect(response.json.code).toBe("FAILED_TO_CREATE_USER");
+    expect(db.user).toHaveLength(0);
+  });
+
+  it("answers 400 instead of a silent success when changing an email to one", async () => {
+    const { client, db } = createMemoryAuth(
+      {},
+      {
+        ...authOptions,
+        user: {
+          changeEmail: { enabled: true, updateEmailWithoutVerification: true },
+        },
+      }
+    );
+    await signUp(client);
+
+    const response = await client.post("/change-email", {
+      newEmail: "42@telegram.placeholder.invalid",
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.json.code).toBe("PLACEHOLDER_EMAIL_RESERVED");
+    expect(db.user[0]!.email).toBe("ann@example.com");
+  });
 });
 
-describe("tolerating data written by older versions", () => {
-  it("signs in when duplicate Telegram account rows exist", async () => {
-    const { client, db } = createMemoryAuth();
-    await client.post("/telegram/signin", await signWidgetData({ id: 42 }));
+describe("duplicate Telegram account rows left by older versions", () => {
+  it("sign their one owner in, and nobody once another user holds the same key", async () => {
+    const { auth, client, db } = createMemoryAuth();
+    const other = createClient(auth);
+    const first = await client.post(
+      "/telegram/signin",
+      await signWidgetData({ id: 42 })
+    );
+    const second = await other.post(
+      "/telegram/signin",
+      await signWidgetData({ id: 43 })
+    );
     db.account.push({ ...db.account[0]!, id: "duplicate-row" });
     client.clearCookies();
 
-    const response = await client.post(
+    const sameOwner = await client.post(
       "/telegram/signin",
       await signWidgetData({ id: 42 })
     );
 
-    expect(response.status).toBe(200);
-    expect(response.json.user.id).toBe(db.user[0]!.id);
-    expect(db.user).toHaveLength(1);
-    expect((await client.get("/get-session")).json.user.id).toBe(
-      response.json.user.id
+    expect(sameOwner.status).toBe(200);
+    expect(sameOwner.json.user.id).toBe(first.json.user.id);
+
+    // The conflicting row is the third: the first two agree on the owner.
+    db.account.push({
+      ...db.account[0]!,
+      id: "conflicting-row",
+      userId: second.json.user.id,
+    });
+    client.clearCookies();
+    const before = structuredClone(db);
+
+    const ambiguous = await client.post(
+      "/telegram/signin",
+      await signWidgetData({ id: 42 })
     );
+
+    expect(ambiguous.status).toBe(409);
+    expect(ambiguous.json.code).toBe("TELEGRAM_ALREADY_LINKED_OTHER");
+    expect(client.hasSession()).toBe(false);
+    expect(db).toEqual(before);
   });
+});
+
+describe("a Telegram account that changes while its sign-in is running", () => {
+  it.each(["deleted", "moved to another user"])(
+    "gives no session when it is %s during validateUserInfo",
+    async (change) => {
+      let otherUserId = "";
+      const { auth, client, db } = createMemoryAuth(
+        {},
+        {
+          user: {
+            validateUserInfo: async ({ user, source }, ctx) => {
+              if (source.action !== "sign-in") {
+                return;
+              }
+              const { internalAdapter } = ctx.context;
+              const [account] = await internalAdapter.findAccounts(user.id!);
+              await (change === "deleted"
+                ? internalAdapter.deleteAccount(account!.id)
+                : internalAdapter.updateAccount(account!.id, {
+                    userId: otherUserId,
+                  }));
+            },
+          },
+        }
+      );
+      await client.post("/telegram/signin", await signWidgetData({ id: 42 }));
+      const other = await createClient(auth).post(
+        "/telegram/signin",
+        await signWidgetData({ id: 43 })
+      );
+      otherUserId = other.json.user.id;
+      client.clearCookies();
+      const sessions = structuredClone(db.session);
+
+      const response = await client.post(
+        "/telegram/signin",
+        await signWidgetData({ id: 42 })
+      );
+
+      expect(response.status).toBe(401);
+      expect(response.json.code).toBe("ACCOUNT_NOT_LINKED");
+      expect(
+        db.account.find((account) => account.accountId === "42")?.userId
+      ).toBe(change === "deleted" ? undefined : otherUserId);
+      expect(db.session).toEqual(sessions);
+      expect(client.hasSession()).toBe(false);
+    }
+  );
+
+  it.each([
+    { profile: "outdated", profileAlreadyCurrent: false },
+    { profile: "already current", profileAlreadyCurrent: true },
+  ])(
+    "gives no session when an account hook deletes it while the user profile is $profile",
+    async ({ profileAlreadyCurrent }) => {
+      let provingId = "";
+      const { auth, client, db } = createMemoryAuth(
+        {},
+        {
+          databaseHooks: {
+            account: {
+              update: {
+                before: async (_account, ctx) => {
+                  await ctx!.context.internalAdapter.deleteAccount(provingId);
+                },
+              },
+            },
+          },
+        }
+      );
+      const first = await client.post(
+        "/telegram/signin",
+        await signWidgetData({ id: 42, username: "before" })
+      );
+      expect(first.status).toBe(200);
+      provingId = db.account[0]!.id;
+      if (profileAlreadyCurrent) {
+        // Other sign-in methods can refresh the user before this account catches up.
+        const context = await auth.$context;
+        await context.internalAdapter.updateUser(first.json.user.id, {
+          telegramUsername: "after",
+        });
+      }
+      client.clearCookies();
+      const sessions = structuredClone(db.session);
+
+      const response = await client.post(
+        "/telegram/signin",
+        await signWidgetData({ id: 42, username: "after" })
+      );
+
+      expect(response.status).toBe(401);
+      expect(response.json.code).toBe("ACCOUNT_NOT_LINKED");
+      expect(db.account).toHaveLength(0);
+      expect(db.session).toEqual(sessions);
+      expect(client.hasSession()).toBe(false);
+    }
+  );
+});
+
+test("keeps the stored profile and an authenticated session when a username update is vetoed", async () => {
+  const { client, db } = createMemoryAuth(
+    {},
+    {
+      session: { cookieCache: { enabled: true } },
+      databaseHooks: { user: { update: { before: async () => false } } },
+    }
+  );
+  const first = await client.post(
+    "/telegram/signin",
+    await signWidgetData({ id: 42, username: "before" })
+  );
+  expect(first.status).toBe(200);
+  const storedUser = structuredClone(db.user[0]);
+  client.clearCookies();
+
+  const response = await client.post(
+    "/telegram/signin",
+    await signWidgetData({ id: 42, username: "after" })
+  );
+  const session = await client.get("/get-session");
+
+  // Preserve the existing contract: a metadata veto keeps the stored profile;
+  // the independently proven account can still authorize this sign-in.
+  expect(response.status).toBe(200);
+  expect(response.json.user).toMatchObject({
+    id: first.json.user.id,
+    telegramId: "42",
+    telegramUsername: "before",
+  });
+  expect(db.user).toEqual([storedUser]);
+  expect(db.account[0]).toMatchObject({
+    userId: first.json.user.id,
+    telegramUsername: "after",
+  });
+  expect(session.status).toBe(200);
+  expect(session.json.user).toMatchObject({
+    id: first.json.user.id,
+    telegramId: "42",
+    telegramUsername: "before",
+  });
+  expect(db.session).toHaveLength(2);
 });

@@ -3,7 +3,7 @@
  * PKCE, echoed nonce, 30-second tokens and errors returned as HTTP 200.
  */
 import { createHash } from "node:crypto";
-import type { JWTPayload, KeyObject } from "jose";
+import type { JWTPayload } from "jose";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { vi } from "vitest";
 import {
@@ -32,28 +32,43 @@ export interface AuthorizeOptions {
   omitIdToken?: boolean;
 }
 
+/** ES384 is not one of Telegram's algorithms. */
+type Alg = "RS256" | "ES256" | "EdDSA" | "ES384";
+const keyPairs = new Map<string, ReturnType<typeof generateKeyPair>>();
+
+/**
+ * One key pair per role and test file: generating RSA keys takes a random,
+ * sometimes long time, and no test depends on a fresh key.
+ */
+function keyPair(alg: Alg, role: "current" | "rotated" | "forged") {
+  const id = `${alg} ${role}`;
+  let pair = keyPairs.get(id);
+  if (!pair) {
+    pair = generateKeyPair(alg, alg === "EdDSA" ? { crv: "Ed25519" } : {});
+    keyPairs.set(id, pair);
+  }
+  return pair;
+}
+
+// Generated while the file loads, outside any test's time limit.
+await keyPair("RS256", "current");
+
 /**
  * Fake oauth.telegram.org. Intercepts `fetch` for the token and JWKS
  * endpoints. Unexpected requests fail instead of reaching a real network.
  */
 export async function mockTelegramOIDC(
-  options: {
-    clientId?: string;
-    clientSecret?: string;
-    alg?: "RS256" | "ES256" | "EdDSA";
-  } = {}
+  options: { clientId?: string; clientSecret?: string; alg?: Alg } = {}
 ) {
   const clientId = options.clientId ?? BOT_ID;
   const clientSecret = options.clientSecret ?? "oidc-client-secret";
   const alg = options.alg ?? "RS256";
-  const newSigningKey = async (kid: string) => {
-    const pair = await generateKeyPair(alg, {
-      ...(alg === "EdDSA" ? { crv: "Ed25519" } : {}),
-    });
+  const signingKeyFor = async (role: "current" | "rotated", kid: string) => {
+    const pair = await keyPair(alg, role);
     const jwk = { ...(await exportJWK(pair.publicKey)), kid, alg, use: "sig" };
     return { kid, privateKey: pair.privateKey, jwk };
   };
-  let signingKey = await newSigningKey(`test-${alg.toLowerCase()}`);
+  let signingKey = await signingKeyFor("current", `test-${alg.toLowerCase()}`);
   let jwksStatus = 200;
   const pending = new Map<string, PendingAuthorization>();
   const tokenRequests: {
@@ -84,10 +99,10 @@ export async function mockTelegramOIDC(
     });
 
   /** Signs an ID token; `iss` / `aud` in `claims` override Telegram's. */
-  async function sign(
-    claims: JWTPayload,
-    key: KeyObject | CryptoKey = signingKey.privateKey
-  ) {
+  async function sign(claims: JWTPayload, { forge = false } = {}) {
+    const key = forge
+      ? (await keyPair(alg, "forged")).privateKey
+      : signingKey.privateKey;
     const now = Math.floor(Date.now() / 1000);
     return await new SignJWT({ ...claims })
       .setProtectedHeader({ alg, kid: signingKey.kid, typ: "JWT" })
@@ -128,9 +143,7 @@ export async function mockTelegramOIDC(
     pending.delete(code);
     const idToken = await sign(
       { ...authz.claims, ...(authz.nonce ? { nonce: authz.nonce } : {}) },
-      authz.forge
-        ? (await generateKeyPair(alg)).privateKey
-        : signingKey.privateKey
+      { forge: authz.forge }
     );
     return {
       access_token: "AAAAAAAAAAAAAAAAAAAAAAAA",
@@ -196,7 +209,10 @@ export async function mockTelegramOIDC(
     },
     /** Telegram replaces its signing key: new kid, old key gone from the JWKS. */
     rotateKey: async () => {
-      signingKey = await newSigningKey(`test-${alg.toLowerCase()}-rotated`);
+      signingKey = await signingKeyFor(
+        "rotated",
+        `test-${alg.toLowerCase()}-rotated`
+      );
     },
     /** The HTTP status the JWKS endpoint answers with (200 = up). */
     setJwksStatus: (status: number) => {

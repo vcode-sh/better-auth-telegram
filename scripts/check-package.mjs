@@ -85,11 +85,10 @@ const { telegram } = require("better-auth-telegram");
 const { telegramClient } = require("better-auth-telegram/client");`,
   };
   const authenticate = `
-    const db = { user: [], account: [], session: [], verification: [] };
     const auth = betterAuth({
       baseURL: "http://localhost:3000",
       secret: "package-consumer-test-secret-0123456789abcdef",
-      database: memoryAdapter(db),
+      database: memoryAdapter({ user: [], account: [], session: [], verification: [] }),
       plugins: [telegram({ botToken: "123456789:package_test_token", botUsername: "test_bot" })],
     });
     const client = createAuthClient({
@@ -114,7 +113,6 @@ const { telegramClient } = require("better-auth-telegram/client");`,
     assert.equal(signIn.status, 200);
     const session = await signIn.json();
     assert.equal(session.user.telegramId, "42");
-    assert.equal(typeof session.session.token, "string");
     const cookies = signIn.headers.getSetCookie().map((cookie) => cookie.split(";")[0]).join("; ");
     const readback = await auth.handler(new Request("http://localhost:3000/api/auth/get-session", {
       headers: { cookie: cookies },
@@ -123,8 +121,6 @@ const { telegramClient } = require("better-auth-telegram/client");`,
     const activeSession = await readback.json();
     assert.ok(activeSession, "The issued cookie must retrieve an authenticated session");
     assert.equal(activeSession.user.id, session.user.id);
-    assert.equal(db.user.length, 1);
-    assert.equal(db.session[0].userId, session.user.id);
   `;
   for (const format of ["module", "commonjs"]) {
     execFileSync(

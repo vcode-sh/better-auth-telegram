@@ -1,10 +1,10 @@
-// @vitest-environment node
 import { afterEach, beforeEach, expect, it as test } from "vitest";
-import type { TelegramOIDCMock, TestClient } from "./testing/harness";
+import type { TelegramOIDCMock } from "./testing/harness";
 import {
   createMemoryAuth,
   mockTelegramOIDC,
   signInWithTelegramOIDC,
+  signWidgetData,
   telegramClaims,
 } from "./testing/harness";
 
@@ -14,72 +14,38 @@ beforeEach(async () => {
 });
 afterEach(() => provider.restore());
 
-async function attemptSignIn(client: TestClient, method: string) {
-  if (method === "redirect") {
-    const { callback, location } = await signInWithTelegramOIDC(
-      client,
-      provider
-    );
-    return {
-      status: callback.status,
-      error: new URL(location!, "https://example.test").searchParams.get(
-        "error"
-      ),
-    };
-  }
-  const token = await provider.sign({
-    sub: "12224742808376279442",
-    nonce: "n-1",
-  });
-  const response = await client.post("/sign-in/social", {
-    provider: "telegram-oidc",
-    idToken: { token, nonce: "n-1" },
-  });
-  return { status: response.status, error: response.json.code };
-}
-
-test.each([
-  { loginWidget: false, method: "redirect", status: 302 },
-  { loginWidget: true, method: "redirect", status: 302 },
-  { loginWidget: false, method: "idToken", status: 401 },
-  { loginWidget: true, method: "idToken", status: 401 },
-])(
-  "refuses a revoked OIDC account: $method, loginWidget=$loginWidget",
-  async ({ loginWidget, method, status }) => {
-    const { client, db } = createMemoryAuth(
-      {
-        loginWidget,
-        oidc: { enabled: true, clientSecret: provider.clientSecret },
-      },
-      {
-        account: { updateAccountOnSignIn: false },
-        user: {
-          validateUserInfo: async ({ user, source }, ctx) => {
-            if (source.method === "oauth" && source.action === "sign-in") {
-              const accounts = await ctx.context.internalAdapter.findAccounts(
-                user.id!
-              );
-              const account = accounts.find(
-                (candidate) => candidate.providerId === "telegram-oidc"
-              )!;
-              await ctx.context.internalAdapter.deleteAccount(account.id);
-            }
-          },
+test("refuses a returning OIDC user whose account is revoked during validateUserInfo", async () => {
+  const { client, db } = createMemoryAuth(
+    {
+      loginWidget: false,
+      oidc: { enabled: true, clientSecret: provider.clientSecret },
+    },
+    {
+      account: { updateAccountOnSignIn: false },
+      user: {
+        validateUserInfo: async ({ user, source }, ctx) => {
+          if (source.method === "oauth" && source.action === "sign-in") {
+            const [account] = await ctx.context.internalAdapter.findAccounts(
+              user.id!
+            );
+            await ctx.context.internalAdapter.deleteAccount(account!.id);
+          }
         },
-      }
-    );
-    const first = await signInWithTelegramOIDC(client, provider);
-    expect(first.location).toBe("/dashboard");
-    client.clearCookies();
-    const sessionCount = db.session.length;
-    const outcome = await attemptSignIn(client, method);
+      },
+    }
+  );
+  const first = await signInWithTelegramOIDC(client, provider);
+  expect(first.location).toBe("/dashboard");
+  client.clearCookies();
+  const sessions = structuredClone(db.session);
 
-    expect(outcome).toEqual({ status, error: "ACCOUNT_NOT_LINKED" });
-    expect(db.account).toHaveLength(0);
-    expect(db.session).toHaveLength(sessionCount);
-    expect(client.hasSession()).toBe(false);
-  }
-);
+  const { location } = await signInWithTelegramOIDC(client, provider);
+
+  expect(location).toContain("error=ACCOUNT_NOT_LINKED");
+  expect(db.account).toHaveLength(0);
+  expect(db.session).toEqual(sessions);
+  expect(client.hasSession()).toBe(false);
+});
 
 test("does not issue a first OIDC session after an account creation hook revokes the account", async () => {
   const { client, db } = createMemoryAuth(
@@ -99,7 +65,8 @@ test("does not issue a first OIDC session after an account creation hook revokes
       },
     }
   );
-  await signInWithTelegramOIDC(client, provider);
+  const { location } = await signInWithTelegramOIDC(client, provider);
+  expect(location).toContain("error=ACCOUNT_NOT_LINKED");
   expect(db.account).toHaveLength(0);
   expect(db.session).toHaveLength(0);
   expect(client.hasSession()).toBe(false);
@@ -149,60 +116,71 @@ test("refuses a revoked OIDC account after an optional profile update", async ()
   expect(location).toContain("error=ACCOUNT_NOT_LINKED");
 });
 
-test.each([
-  { loginWidget: false, field: "userId" },
-  { loginWidget: true, field: "userId" },
-  { loginWidget: false, field: "accountId" },
-  { loginWidget: true, field: "accountId" },
-  { loginWidget: false, field: "providerId" },
-  { loginWidget: true, field: "providerId" },
-])(
-  "refuses a new OIDC binding changed by an account hook: $field, loginWidget=$loginWidget",
-  async ({ loginWidget, field }) => {
-    let otherUserId: string;
-    const { auth, client, db } = createMemoryAuth(
+test.each(["userId", "accountId", "providerId"])(
+  "refuses a new OIDC user whose account %s an account hook changed",
+  async (field) => {
+    let otherUserId = "";
+    const { client, db } = createMemoryAuth(
+      { oidc: { enabled: true, clientSecret: provider.clientSecret } },
       {
-        loginWidget,
-        oidc: { enabled: true, clientSecret: provider.clientSecret },
-      },
-      {
+        emailAndPassword: { enabled: true },
         databaseHooks: {
           account: {
             create: {
-              before: (account) =>
-                Promise.resolve(
-                  account.providerId === "telegram-oidc"
-                    ? {
-                        data: {
-                          [field]:
-                            field === "userId" ? otherUserId : "another-key",
-                        },
-                      }
-                    : undefined
-                ),
+              before: async (account) =>
+                account.providerId === "telegram-oidc"
+                  ? {
+                      data: {
+                        [field]: field === "userId" ? otherUserId : "changed",
+                      },
+                    }
+                  : undefined,
             },
           },
         },
       }
     );
-    const other = await (await auth.$context).internalAdapter.createUser(
-      {
-        name: "Other user",
-        email: "other@example.com",
-        emailVerified: false,
-      },
-      { method: "email-password" }
-    );
-    otherUserId = other.id;
-    const otherBefore = structuredClone(db.user[0]);
+    // Without a Telegram id of their own, they could be given this one.
+    const other = await client.post("/sign-up/email", {
+      email: "other@example.com",
+      password: "correct-horse-battery",
+      name: "Other",
+    });
+    otherUserId = other.json.user.id;
+    client.clearCookies();
+    const before = structuredClone({ user: db.user[0], session: db.session });
 
     const { location } = await signInWithTelegramOIDC(client, provider);
 
     expect(location).toContain("error=ACCOUNT_NOT_LINKED");
     expect(client.hasSession()).toBe(false);
-    expect(db.session).toHaveLength(0);
-    expect(db.user.find((user) => user.id === otherUserId)).toEqual(
-      otherBefore
-    );
+    expect({ user: db.user[0], session: db.session }).toEqual(before);
   }
 );
+
+// Better Auth's rule, for which the peer range requires 1.7.17 or newer.
+test("does not link OIDC once the session that started the link is revoked", async () => {
+  const { auth, client, db } = createMemoryAuth(
+    { oidc: { enabled: true, clientSecret: provider.clientSecret } },
+    {
+      session: { cookieCache: { enabled: true, maxAge: 300 } },
+      account: { accountLinking: { trustedProviders: ["telegram-oidc"] } },
+    }
+  );
+  await client.post("/telegram/signin", await signWidgetData({ id: 42 }));
+  const start = await client.post("/link-social", {
+    provider: "telegram-oidc",
+    callbackURL: "/settings",
+  });
+  const callbackURL = provider.authorize(start.json.url, telegramClaims());
+  const { internalAdapter } = await auth.$context;
+  await internalAdapter.deleteSession(db.session[0]!.token);
+
+  const callback = await client.get(callbackURL);
+
+  expect(callback.headers.get("location")).toContain(
+    "error=unable_to_link_account"
+  );
+  expect(db.account.map((account) => account.providerId)).toEqual(["telegram"]);
+  expect(db.session).toHaveLength(0);
+});

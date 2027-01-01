@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TelegramOIDCMock } from "./testing/harness";
 import {
@@ -53,6 +52,97 @@ describe("OIDC links a proven Telegram identity", () => {
       accountId: "12224742808376279442",
       userId: user.id,
     });
+  });
+
+  it("signs an existing Login Widget user in, with their identity in the session", async () => {
+    const { client, db } = createMemoryAuth(config(), {
+      session: { cookieCache: { enabled: true, maxAge: 300 } },
+    });
+    const widget = await client.post(
+      "/telegram/signin",
+      await signWidgetData({ id: telegramId })
+    );
+    client.clearCookies();
+
+    const { location } = await signInWithTelegramOIDC(client, provider);
+    const session = await client.get("/get-session");
+
+    expect(location).toBe("/dashboard");
+    expect(session.json.user).toMatchObject({
+      id: widget.json.user.id,
+      telegramId: "8306595751",
+    });
+    expect(db.user).toHaveLength(1);
+    expect(
+      db.account.map(({ providerId, userId }) => [providerId, userId])
+    ).toEqual([
+      ["telegram", widget.json.user.id],
+      ["telegram-oidc", widget.json.user.id],
+    ]);
+  });
+
+  it("links once when two first OIDC sign-ins of a Mini App user race", async () => {
+    // The first link is held just before its account is written until the
+    // second request's token is verified and mapped. Only microtasks follow, so
+    // by the next event loop turn the second sign-in waits for the first one,
+    // or, without that lock, has already found no OIDC account too.
+    let release!: () => void;
+    const secondSignInArrived = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let mapped = 0;
+    const { auth, client, db } = createMemoryAuth(
+      {
+        ...config(),
+        oidc: {
+          ...config().oidc,
+          mapOIDCProfileToUser: () => {
+            mapped += 1;
+            if (mapped === 2) {
+              setImmediate(release);
+            }
+            return {};
+          },
+        },
+      },
+      {
+        databaseHooks: {
+          account: {
+            create: {
+              before: async (account) => {
+                if (account.providerId === "telegram-oidc") {
+                  await secondSignInArrived;
+                }
+              },
+            },
+          },
+        },
+      }
+    );
+    const user = await miniAppUser(client);
+    const visitors = [createClient(auth), createClient(auth)];
+
+    const results = await Promise.all(
+      visitors.map((visitor) => signInWithTelegramOIDC(visitor, provider))
+    );
+    const sessions = await Promise.all(
+      visitors.map((visitor) => visitor.get("/get-session"))
+    );
+
+    expect(results.map(({ location }) => location)).toEqual([
+      "/dashboard",
+      "/dashboard",
+    ]);
+    expect(sessions.map(({ json }) => json.user.id)).toEqual([
+      user.id,
+      user.id,
+    ]);
+    expect(
+      db.account.map(({ providerId, userId }) => [providerId, userId])
+    ).toEqual([
+      ["telegram", user.id],
+      ["telegram-oidc", user.id],
+    ]);
   });
 
   it.each([{ enabled: false }, { disableImplicitLinking: true }])(
@@ -285,7 +375,12 @@ describe("OIDC links a proven Telegram identity", () => {
       userId: signedUp.json.user.id,
       accountId: "12224742808376279442",
     });
-    expect(linked.userId).not.toBe(original.id);
+    // The Telegram id stays unique: only its first owner keeps it.
+    expect(
+      db.user
+        .filter((user) => user.telegramId === "8306595751")
+        .map((user) => user.id)
+    ).toEqual([original.id]);
     expect((await other.get("/get-session")).json.user.id).toBe(
       signedUp.json.user.id
     );
