@@ -26,9 +26,8 @@ npm run type-check   # TypeScript strict check -- the compiler judges you so I d
 npm run test:types   # Type-check a consumer of the built dist/ (run build first)
 npm test             # Run all tests -- you'd be surprised how many people skip this
 npm run test:watch   # Watch mode -- for when you're in the zone
-npm run test:ui      # Vitest UI -- pretty graphs that prove you did something
 npm run test:coverage # Coverage report -- inspect gaps; do not optimize the number
-npm run test:adapters # Real PostgreSQL / MySQL / MongoDB (Docker); databases without a BAT_TEST_*_URL are skipped, see vitest.adapters.config.ts
+npm run test:adapters # Real PostgreSQL / MySQL / MongoDB in throwaway Docker containers; add a name to run one, e.g. `npm run test:adapters mysql`
 npm run lint         # Biome lint check -- it has opinions and they are correct
 npm run lint:fix     # Auto-fix -- let the machine do the boring part
 ```
@@ -95,7 +94,7 @@ Not guidelines. Not suggestions. Rules.
 
 ## Testing
 
-Use [Testing standards](docs/testing.md) to find the shared `testing-patterns` skill and repository guidance for writing, reviewing and pruning tests.
+The rules for what deserves a test are in the [testing-patterns skill](.agents/skills/testing-patterns/SKILL.md), with fixtures and commands in its [repository reference](.agents/skills/testing-patterns/references/repository.md). Coding agents load it by itself.
 
 - **Verification**: crypto tests in `verify.test.ts` and `verify-hardening.test.ts` -- HMAC paths, replay attacks, future `auth_date`, hash format, edge cases
 - **Server plugin**: `widget.integration.test.ts`, `miniapp.integration.test.ts` and `widget-mappers.integration.test.ts` cover Widget/Mini App sign-in, account changes and mapping. OIDC suites are grouped by behavior: `oidc.integration.test.ts`, `oidc-protocol.integration.test.ts`, `oidc-identity.integration.test.ts`, `oidc-profile.integration.test.ts`, `oidc-claims.integration.test.ts` and `oidc-linking.integration.test.ts`. `identity.integration.test.ts` and `hooks.integration.test.ts` cover revocation, placeholders and application hooks. These use real `betterAuth()` instances (memory or SQLite) and a fake Telegram modeled on the live one. Prefer them over mocking Better Auth: mock-only tests passed while OIDC was broken on 1.7
@@ -105,7 +104,7 @@ Use [Testing standards](docs/testing.md) to find the shared `testing-patterns` s
 ## Pull Request Process
 
 1. Fork the repo and branch off `main` (not `develop`, not `feature-branch-from-six-months-ago`)
-2. Add or strengthen tests only for changed behavior or a concrete uncovered risk; follow [Testing standards](docs/testing.md).
+2. Add or strengthen tests only for changed behavior or a concrete uncovered risk; follow the [testing-patterns skill](.agents/skills/testing-patterns/SKILL.md).
 3. Make sure absolutely everything passes:
    ```bash
    npm run type-check && npm test && npm run lint
@@ -126,7 +125,13 @@ There is one. It's in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). The short versio
 
 ## CI and releases
 
-Node.js 24 is the minimum. The required `CI` check collects package validation, Node 24.0.0 and current 24/26 tests, the complete Better Auth 1.7.17 family, forced Bun 1.4.4 tests and real database adapters. A failed or skipped required lane fails the gate. Fork PRs run with read-only permissions.
+Node.js 24 is the minimum. CI runs these jobs in parallel, and the required `CI` check passes only when all of them do:
+
+- **Package**: lint, types, dependency audit, build and the installed tarball.
+- **Tests**: the minimum versions together (Node 24.0.0 with Better Auth 1.7.17), Node 24 with coverage, Node 26, and Bun.
+- **Adapters**: one job each for PostgreSQL (with Drizzle and Prisma), MySQL and MongoDB.
+
+Every job can be repeated locally: `scripts/test-adapters.sh` starts the same databases, and `scripts/use-better-auth.sh 1.7.17` moves a disposable checkout to another Better Auth version. Dependabot proposes Better Auth patch releases; a new minor needs a compatibility review. Fork PRs run with read-only permissions.
 
 `npm run build` checks the bundles and declarations with publint and Are The Types Wrong. `npm run test:package` packs the result, installs it outside the checkout, checks its consumer types, exercises ESM authentication configuration and loads both CommonJS exports. It leaves `better-auth-telegram-<version>.tgz` for inspection. CI uploads that tarball.
 

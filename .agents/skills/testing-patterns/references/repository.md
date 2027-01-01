@@ -61,8 +61,8 @@ npm run test:package
 Default tests use happy-dom unless their file selects Node. `*.adapter.test.ts` is
 excluded from `npm test`; a passing default suite is not adapter evidence. Coverage
 floors remain 90% lines/statements/branches and 80% functions. Broad/release CI also
-requires lint, type checks, runtime dependency audit, package validation, Node 24.0.0,
-current Node 24/26, the complete minimum Better Auth 1.7.17 family, Bun 1.4.4 and real
+requires lint, type checks, runtime dependency audit, package validation, the minimum
+Node.js and Better Auth versions together, current Node 24 and 26, Bun and real
 adapters. Do not infer a release pass from one local lane or bypass required checks.
 
 Documentation/skill-only changes normally need readback, link/frontmatter validation
@@ -75,23 +75,14 @@ coverage. Tests at different levels can protect different failures of one featur
 [testing/adapters.ts](../../../../src/testing/adapters.ts),
 [adapter-resources.ts](../../../../src/testing/adapter-resources.ts) and
 [adapter-prisma.ts](../../../../src/testing/adapter-prisma.ts) own fixture lifecycle.
-The lane requires explicit URLs to disposable, test-owned services:
-
-- `BAT_TEST_POSTGRES_URL`: PostgreSQL, also used by Drizzle and Prisma.
-- `BAT_TEST_MYSQL_URL`: MySQL; the fixture needs permission to create databases.
-- `BAT_TEST_MONGODB_URL`: MongoDB replica set with direct connection support.
-
-Missing URLs skip the corresponding lanes. An all-skipped collection is not a pass.
-The checked-in CI service setup uses PostgreSQL 18, MySQL 8.4 and MongoDB 8.2 with a
-replica set. There is no repository-local general container launcher; use the
-workflow as the setup reference for an authorized disposable run, not guessed host
-ports, shared databases or another project's commands.
-
-Once those owned URLs are exported:
+[scripts/test-adapters.sh](../../../../scripts/test-adapters.sh) starts throwaway Docker
+databases, passes their URLs to the suite and removes them on exit. CI uses the same
+script, one database per job. Never point `BAT_TEST_*_URL` at a shared database.
 
 ```sh
-npm run test:adapters
-npm run test:adapters -- src/adapters.adapter.test.ts -t 'rejects account hooks'
+npm run test:adapters                 # every database
+npm run test:adapters mysql           # one; postgres also covers Drizzle and Prisma
+npm run test:adapters postgres -- -t 'rejects account hooks'
 ```
 
 The fixtures create named `bat_*` databases, close pools and drop owned databases.
@@ -122,17 +113,3 @@ promises supplied by containers or a process-local lock.
   refactor, even if the format is quirky. A type-only public declaration change may
   need a consumer check; a documentation correction with adequate existing coverage
   may need no new test. Neither implies a blanket snapshot or structural-check ban.
-
-## Provenance
-
-Adapted from the supplied research reviewed 2026-11-04:
-`guidelines.md` and `audit.md` in `/home/vcode/docs/research/test-quality-2026/`.
-SHA-256 digests respectively:
-
-- `0b19c15a4d1fbccbbea6f61564788fa4d9e2a1c2a1992710465faea19da8d764`
-- `7bd25662e3f4964c087a30d9dd07ce49078bec0fae445945838d9aa99e9321ce`
-
-Those external paths identify the source material; the skill does not require them
-at runtime. The qualifications are incorporated in the shared core. The research
-bibliography is not copied into default-loaded instructions. Historical repository
-audit reports record their own scope and are not additional testing policies.

@@ -61,18 +61,12 @@
     "lint:fix": "ultracite fix",
     "prepublishOnly": "npm run lint && npm run type-check && npm test && npm run build && npm run test:package",
     "test": "vitest run",
-    "test:adapters": "vitest run --config vitest.adapters.config.ts",
+    "test:adapters": "scripts/test-adapters.sh",
     "test:coverage": "vitest run --coverage",
     "test:package": "node scripts/check-package.mjs",
     "test:types": "tsc -p test-d && tsc -p test-d/tsconfig.node16.json",
-    "test:ui": "vitest --ui",
     "test:watch": "vitest",
     "type-check": "tsc --noEmit"
-  },
-  "lint-staged": {
-    "*.{ts,tsx,js,jsx,json,jsonc,css}": [
-      "ultracite fix"
-    ]
   },
   "dependencies": {
     "jose": "^6.3.1"
@@ -90,13 +84,11 @@
     "@types/node": "^24.13.3",
     "@types/pg": "8.23.1",
     "@vitest/coverage-v8": "5.1.2",
-    "@vitest/ui": "5.1.2",
     "auth": "1.7.32",
     "better-auth": "1.7.32",
     "drizzle-kit": "0.31.11",
     "drizzle-orm": "0.45.4",
     "happy-dom": "21.0.4",
-    "lint-staged": "17.7.1",
     "mongodb": "7.10.1",
     "mysql2": "3.27.0",
     "pg": "8.23.1",
