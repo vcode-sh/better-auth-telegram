@@ -30,19 +30,23 @@ describe("Mini App sign-in", () => {
     expect(db.user).toHaveLength(1);
   });
 
-  // `user` is optional in Telegram's initData.
-  it("answers 400 for signed initData without a user", async () => {
+  // `user` is optional in Telegram's initData; a null one was a 500 (#58).
+  it.each([
+    ["without a user", {}, "NO_USER_IN_INIT_DATA"],
+    ["with a null user", { user: "null" }, "INVALID_MINI_APP_DATA_STRUCTURE"],
+  ])("answers 400 for signed initData %s", async (_case, user, code) => {
     const { client, db } = createMemoryAuth(miniApp());
 
     const response = await client.post("/telegram/miniapp/signin", {
       initData: await signInitParams({
         auth_date: String(Math.floor(Date.now() / 1000)),
         query_id: "AAHdF6IQAAAAAN0XohDhrOrc",
+        ...user,
       }),
     });
 
     expect(response.status).toBe(400);
-    expect(response.json.code).toBe("NO_USER_IN_INIT_DATA");
+    expect(response.json.code).toBe(code);
     expect(db.user).toHaveLength(0);
   });
 

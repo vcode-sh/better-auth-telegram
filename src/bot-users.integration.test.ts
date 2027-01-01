@@ -213,6 +213,7 @@ describe("auth.api.resolveTelegramUser", () => {
     ["a bot", { ...from, is_bot: true }],
     ["a chat id", { ...from, id: -100_123 }],
     ["a non-string username", { ...from, username: 42 }],
+    ["a user without a first name", { id: 7 }],
     // Channel posts have no `from`.
     ["nothing", undefined],
   ])("refuses %s", async (_case, user) => {
